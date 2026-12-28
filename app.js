@@ -1,0 +1,392 @@
+(function () {
+'use strict';
+const C = Core, $ = s => document.querySelector(s);
+const VERSION = '6.0.0';
+const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const yen = n => (n < 0 ? '−' : '') + '¥' + Math.abs(n).toLocaleString('ja-JP');
+const today = () => C.ymd(new Date());
+const md = k => { const d = C.parseYmd(k); return d.getMonth() + 1 + '月' + d.getDate() + '日'; };
+const label = k => md(k) + '(' + '日月火水木金土'[C.parseYmd(k).getDay()] + ')';
+const plain = b => b.replace(/^\S+ /, '');
+
+/* ---- 保存 ---- */
+const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const keys = () => { const a = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('aria_')) a.push(k); } } catch (e) {} return a; };
+const list = k => { try { const a = JSON.parse(get(k) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const num = (k, d) => { const v = get(k), n = parseFloat(v); return v !== null && Number.isFinite(n) ? n : d; };
+const budget = () => Math.max(1, Math.round(num('aria_budget', 3000)));
+const REC = /^aria_(20\d\d-\d\d-\d\d)$/;
+let broken = 0;
+function records() {
+  const m = {}; broken = 0;
+  keys().forEach(k => { const x = REC.exec(k); if (!x) return;
+    let r = null; try { r = C.normalize(JSON.parse(get(k)), x[1]); } catch (e) {}
+    if (r) m[x[1]] = r; else broken++; });
+  return m;
+}
+const skips = () => list('aria_skips').map(C.cleanSkip).filter(Boolean);
+
+/* すべての変更はここを通す。書き込みに失敗したら元へ戻し、成功したら「元に戻す」を出す */
+function change(changes, msg, undo = true) {
+  const before = {};
+  try {
+    for (const k in changes) { before[k] = localStorage.getItem(k); changes[k] === null ? localStorage.removeItem(k) : localStorage.setItem(k, changes[k]); }
+  } catch (e) {
+    restore(before); toast('保存できませんでした。端末の空き容量か、プライベートブラウズの設定を確認してください'); return false;
+  }
+  if (msg) toast(msg, undo && (() => { restore(before); render(); toast('元に戻しました'); }));
+  return true;
+}
+function restore(b) { for (const k in b) try { b[k] === null ? localStorage.removeItem(k) : localStorage.setItem(k, b[k]); } catch (e) {} }
+function pack(r) {
+  C.recalc(r, budget()); r.score = C.calcScore(r);
+  r.dateLabel = r.dateLabel || C.parseYmd(r.dateKey).toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
+  r.savedAt = new Date().toISOString();
+  return JSON.stringify(r);
+}
+const blank = k => ({ dateKey: k, items: [], income: 0, budget: budget(), mood: '', praise: '', stress: '' });
+
+/* ---- 画面 ---- */
+let ym = null, sel = null, q = '';
+const pages = { home, log, report, more, invest, help };
+const view = () => { const h = location.hash.slice(1); return pages[h] ? h : 'home'; };
+function render(top) {
+  const v = view(), fresh = get('aria_budget') === null && !keys().some(k => REC.test(k));
+  $('#nav').hidden = fresh;
+  $('#view').innerHTML = fresh ? start() : pages[v]();
+  document.querySelectorAll('[data-w]').forEach(e => { e.style.width = e.dataset.w + '%'; });
+  document.querySelectorAll('[data-h]').forEach(e => { e.style.height = e.dataset.h + '%'; });
+  document.querySelectorAll('nav a').forEach(a => {
+    const on = a.hash === '#' + (v === 'invest' || v === 'help' ? 'more' : v);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  if (top) scrollTo(0, 0);
+}
+function start() {
+  const d = new Date(), n = C.dim(d.getFullYear(), d.getMonth());
+  return `<div class="start"><h1>1か月に自由に使えるお金はいくらですか？</h1>
+  <p class="sub">家賃・光熱費・貯金を除いた、食費や買い物に使う分です。あとで変更できます。</p>
+  <input id="m0" inputmode="numeric" placeholder="90,000" aria-label="1か月に自由に使えるお金（円）" data-input="start" data-days="${n}">
+  <p id="m1">今月は${n}日あります</p>
+  <button class="btn main" data-act="begin" disabled>この予算で始める</button>
+  <button class="link" data-act="import">バックアップから復元する</button>
+  <p class="sub">登録は不要です。入力した内容はこの端末の中だけに保存されます。</p></div>`;
+}
+function itemRow(date, idx, it, withDate) {
+  return `<li><button class="row" data-act="edit" data-date="${date}" data-i="${idx}"><span>${esc(C.bigOf(it).split(' ')[0])} ${esc(it.sub || (C.CATEGORIES[it.cat] ? plain(it.cat) : it.cat))}${withDate || it.memo ? `<small>${withDate ? md(date) + ' ' : ''}${esc(it.memo || '')}</small>` : ''}</span><b>${yen(it.amt)}</b></button></li>`;
+}
+function dayRows(k, r) {
+  const s = skips().filter(x => x.dateKey === k);
+  return (r ? r.items.map((it, i) => itemRow(k, i, it)).join('') + (r.income ? `<li><button class="row" data-act="edit" data-date="${k}" data-i="inc"><span>臨時収入</span><b>+${yen(r.income)}</b></button></li>` : '') : '')
+    + s.map(x => `<li><button class="row" data-act="delskip" data-id="${esc(x.id)}"><span>${esc(x.cat.split(' ')[0])} 見送り<small>タップで取り消し</small></span><b class="skip">${yen(x.amt)}</b></button></li>`).join('');
+}
+function home() {
+  const m = records(), t = today(), D = budget(), a = C.allowance(m, t, D), d = C.parseYmd(t), y = d.getFullYear(), mo = d.getMonth(), r = m[t];
+  const over = a.left < 0, pre = t.slice(0, 8), sk = skips().filter(s => s.dateKey.startsWith(pre)).reduce((s, x) => s + x.amt, 0);
+  const n = C.dim(y, mo), s = C.month(m, y, mo, D);
+  let strip = '';
+  for (let i = 1; i <= n; i++) {
+    const k = pre + C.p2(i), x = m[k], net = x ? C.netOf(x) : 0, ov = x && net > C.budOf(x, D);
+    const cls = [i === d.getDate() ? 'now' : i > d.getDate() ? 'fut' : x ? (ov ? 'ov' : '') : 'none'][0];
+    strip += `<button class="${cls}" data-act="day" data-date="${k}" ${i > d.getDate() ? 'disabled' : ''} aria-label="${i}日 ${x ? yen(net) : i > d.getDate() ? 'これから' : '未入力'}"><span ${x ? `data-h="${Math.max(3, Math.min(100, net / D * 50))}"` : ''}></span></button>`;
+  }
+  const last = a.missing[a.missing.length - 1], bk = backupDue(m);
+  return `<section class="field"><div class="top"><span>${label(t)}</span><span>今月あと${a.daysLeft}日</span></div>
+  <p class="lead">${over ? '今日は使いすぎです' : '今日あと使えるお金'}</p>
+  <p class="big"><i>¥</i>${Math.abs(a.left).toLocaleString()}${over ? '<i> 超過</i>' : ''}</p>
+  <p class="next">${a.tomorrow === null ? `今月の残り <b>${yen(a.monthLeft)}</b>` : a.tomorrow > 0 ? `今日ここで止めれば、明日から1日 <b>${yen(a.tomorrow)}</b>` : `今月の予算を <b>${yen(-a.monthLeft)}</b> 超えています`}</p>
+  <div class="strip">${strip}</div><div class="axis"><span>1日</span><span>点線は1日予算 ${yen(D)}</span><span>${n}日</span></div></section>
+  <dl class="facts"><div><dt>今日使った</dt><dd>${yen(a.spent)}</dd></div><div><dt>予算内の連続</dt><dd>${C.streak(m, t, D)}日</dd></div><div><dt>今月の見送り</dt><dd>${yen(sk)}</dd></div></dl>
+  ${broken ? `<div class="note over">読み取れない記録が${broken}件あります。データは消さずに残しています。</div>` : ''}
+  ${last ? `<div class="note"><b>${label(last)}が未入力です</b><p class="sub">未入力の${a.missing.length}日は、予算どおり使ったとみなして計算しています。</p><div class="two"><button class="btn" data-act="zero" data-date="${last}">使っていない</button><button class="btn" data-act="add" data-date="${last}">入力する</button></div></div>` : ''}
+  ${bk ? `<div class="note"><b>${bk}</b><p class="sub">端末の故障や、ブラウザのデータ削除で記録は消えます。</p><button class="btn gap" data-act="backup">バックアップを保存する</button></div>` : ''}
+  <h2>今日の記録</h2><ul class="rows">${dayRows(t, r)}</ul>
+  ${r && (r.items.length || r.income) ? '' : r ? '<p class="empty">今日は¥0で記録しました。</p>' : `<p class="empty">買う前に＋で金額を入れると、明日からの予算がどう変わるか確かめられます。</p><button class="btn" data-act="zero" data-date="${t}">今日は使っていない</button>`}
+  ${r ? `<button class="btn gap" data-act="review" data-date="${t}">${r.praise || r.mood ? 'ふりかえりを見る' : '今日をふりかえる'}</button>` : ''}`;
+}
+function backupDue(m) {
+  const n = Object.keys(m).length; if (n < 7) return '';
+  const last = get('aria_last_backup'); if (!last) return 'まだバックアップがありません';
+  const days = Math.floor((Date.now() - Date.parse(last)) / 864e5); return days >= 30 ? `前回のバックアップから${days}日たちました` : '';
+}
+function setYm() { if (!ym) { const d = new Date(); ym = [d.getFullYear(), d.getMonth()]; } }
+function monNav() {
+  setYm(); const d = new Date(), end = ym[0] === d.getFullYear() && ym[1] === d.getMonth();
+  return `<div class="mon"><button data-act="mon" data-n="-1" aria-label="前の月">‹</button>${ym[0]}年${ym[1] + 1}月<button data-act="mon" data-n="1" aria-label="次の月" ${end ? 'disabled' : ''}>›</button></div>`;
+}
+function log() {
+  setYm(); return `<h1>記録</h1><input class="gap" type="search" id="q" data-input="search" placeholder="カテゴリ・メモで探す" aria-label="記録を検索" value="${esc(q)}"><div id="logbody">${logBody()}</div>`;
+}
+function logBody() {
+  const m = records(), D = budget(), t = today();
+  if (q.trim()) {
+    const w = q.trim().toLowerCase(), hit = [];
+    Object.keys(m).sort().reverse().forEach(k => m[k].items.forEach((it, i) => { if ([C.bigOf(it), it.sub, it.cat, it.memo].join(' ').toLowerCase().includes(w)) hit.push([k, i, it]); }));
+    return hit.length ? `<p class="gap">${hit.length}件 合計 <b>${yen(hit.reduce((s, h) => s + h[2].amt, 0))}</b></p><ul class="rows">${hit.slice(0, 200).map(h => itemRow(...h, true)).join('')}</ul>${hit.length > 200 ? '<p class="empty">新しい200件を表示しています。</p>' : ''}` : '<p class="empty">見つかりません。別の言葉で探してください。</p>';
+  }
+  const pre = ym[0] + '-' + C.p2(ym[1] + 1) + '-', n = C.dim(...ym);
+  if (!sel || !sel.startsWith(pre)) sel = t.startsWith(pre) ? t : Object.keys(m).filter(k => k.startsWith(pre)).sort().pop() || pre + '01';
+  let g = [...'日月火水木金土'].map(x => `<small>${x}</small>`).join('') + '<i></i>'.repeat(new Date(ym[0], ym[1], 1).getDay());
+  for (let i = 1; i <= n; i++) { const k = pre + C.p2(i), r = m[k], net = r ? C.netOf(r) : 0;
+    g += `<button data-act="pick" data-date="${k}" aria-pressed="${k === sel}" ${k > t ? 'disabled' : ''} class="${r ? 'has' + (net > C.budOf(r, D) ? ' ov' : '') : ''}">${i}<em>${r ? net.toLocaleString() : '&nbsp;'}</em></button>`; }
+  const r = m[sel];
+  return monNav() + `<div class="cal">${g}</div><h2>${label(sel)} ${r ? yen(C.netOf(r)) + ' / 予算' + yen(C.budOf(r, D)) : ''}</h2>
+  <ul class="rows">${dayRows(sel, r)}</ul>${r ? '' : '<p class="empty">この日は未入力です。</p>'}
+  <div class="two gap"><button class="btn" data-act="add" data-date="${sel}">追加する</button>${r ? `<button class="btn" data-act="review" data-date="${sel}">ふりかえり</button>` : `<button class="btn" data-act="zero" data-date="${sel}">使っていない</button>`}</div>
+  ${r ? `<button class="link over gap" data-act="delday" data-date="${sel}">この日の記録を削除</button>` : ''}`;
+}
+function report() {
+  setYm(); const m = records(), D = budget(), d = new Date(), now = ym[0] === d.getFullYear() && ym[1] === d.getMonth(), upto = now ? d.getDate() : 31;
+  const s = C.month(m, ...ym, D, upto), pv = new Date(ym[0], ym[1] - 1, 1), p = C.month(m, pv.getFullYear(), pv.getMonth(), D, upto);
+  let h = `<h1>レポート</h1>${monNav()}`;
+  if (!s.days) return h + '<p class="empty">この月の記録はまだありません。</p>' + year(m, D);
+  const f = now ? C.forecast(m, today(), D) : null, sk = skips().filter(x => x.dateKey.startsWith(ym[0] + '-' + C.p2(ym[1] + 1))), left = s.plan - s.net;
+  h += `<p class="big2">${yen(s.net)}</p><div class="bar ${left < 0 ? 'ov' : ''}"><span data-w="${Math.max(0, Math.min(100, s.net / s.plan * 100))}"></span></div>
+  <p>予算${yen(s.plan)}に対して <b class="${left < 0 ? 'over' : ''}">${left < 0 ? yen(-left) + ' 超過' : '残り ' + yen(left)}</b></p>
+  <p class="sub">記録${s.days}日、うち予算内${s.ok}日${s.income ? `、臨時収入${yen(s.income)}を差し引き済み` : ''}</p>`;
+  if (now) h += `<div class="note"><b>${f ? `今のペースだと月末 ${yen(f.amount)}（${f.diff < 0 ? yen(-f.diff) + '超過' : yen(f.diff) + '余り'}）` : '月末の見込みは、5日分の記録から表示します'}</b>${f ? `<p class="sub">記録した${f.days}日の平均で、残りの日も使うと仮定した計算です。</p>` : ''}</div>`;
+  if (sk.length) h += `<div class="note"><b>見送り ${sk.length}回、${yen(sk.reduce((a, x) => a + x.amt, 0))}</b><p class="sub">自分で「見送った」と記録した金額の合計です。</p></div>`;
+  const cs = Object.entries(s.cats).sort((a, b) => b[1] - a[1]);
+  if (cs.length) {
+    const up = p.days >= 5 ? cs.map(([k, v]) => [k, v - (p.cats[k] || 0)]).filter(x => x[1] >= 1000).sort((a, b) => b[1] - a[1])[0] : null;
+    if (up) h += `<div class="note"><b>${esc(plain(up[0]))}が前月より${yen(up[1])}増えています</b><p class="sub">${now ? `前月の${upto}日までと比べています。` : '前月の1か月分と比べています。'}1日あたり${yen(Math.round(up[1] / (now ? upto : s.len)))}の差です。</p></div>`;
+    h += `<h2>カテゴリ別</h2>` + cs.map(([k, v]) => { const df = v - (p.cats[k] || 0);
+      return `<div class="cat"><div><span>${esc(k)}</span><b>${yen(v)}</b></div><div class="bar"><span data-w="${v / cs[0][1] * 100}"></span></div><small>${Math.round(v / s.total * 100)}%${p.days ? `、前月${now ? '同時期' : ''}比 ${df > 0 ? '+' : ''}${yen(df)}` : ''}</small></div>`; }).join('');
+    h += `<h2>大きかった支出</h2><ul class="rows">${s.items.sort((a, b) => b.it.amt - a.it.amt).slice(0, 3).map(x => itemRow(x.date, x.idx, x.it, true)).join('')}</ul>`;
+  }
+  return h + year(m, D);
+}
+function year(m, D) {
+  const a = []; for (let i = 11; i >= 0; i--) { const d = new Date(ym[0], ym[1] - i, 1); a.push([d.getMonth() + 1, C.month(m, d.getFullYear(), d.getMonth(), D)]); }
+  const mx = Math.max(1, ...a.map(x => x[1].net)), has = a.filter(x => x[1].days);
+  return has.length < 2 ? '' : `<h2>12か月の推移</h2><div class="year">${a.map((x, i) => `<div class="${i === 11 ? 'cur' : ''}"><span data-h="${Math.max(0, x[1].net / mx * 80)}"></span>${x[0]}</div>`).join('')}</div><p class="sub gap">合計${yen(has.reduce((s, x) => s + x[1].net, 0))}、記録のある${has.length}か月の平均${yen(Math.round(has.reduce((s, x) => s + x[1].net, 0) / has.length))}</p>`;
+}
+const fld = (id, k, name, unit, v, sub = '') => `<label class="fld"><span>${name}（${unit}）${sub ? `<small><br>${sub}</small>` : ''}</span><input id="${id}" inputmode="decimal" data-set="${k}" value="${esc(v)}"></label>`;
+function more() {
+  const D = budget(), d = new Date(), last = get('aria_last_backup');
+  return `<h1>設定</h1><h2>予算</h2>${fld('sb', 'aria_budget', '1日の予算', '円', D, `今月${C.dim(d.getFullYear(), d.getMonth())}日分で${yen(D * C.dim(d.getFullYear(), d.getMonth()))}`)}
+  <p class="sub gap">家賃・光熱費などの固定費は含めません。変更しても、過去の日の達成判定は変わりません。</p>
+  <h2>データ</h2><p class="sub">${last ? '前回のバックアップ ' + new Date(last).toLocaleDateString('ja-JP') : 'まだバックアップがありません'}</p>
+  <button class="btn main gap" data-act="backup">バックアップを保存する</button>
+  <div class="two gap"><button class="btn" data-act="import">復元する</button><button class="btn" data-act="csv">CSVを保存する</button></div>
+  <h2>そのほか</h2><ul class="rows"><li><a class="row" href="#invest"><span>積立と資産のメモ</span>›</a></li><li><a class="row" href="#help"><span>使い方とプライバシー</span>›</a></li>
+  ${/^https:\/\//.test(FEEDBACK_URL) ? `<li><a class="row" target="_blank" rel="noopener" href="${esc(FEEDBACK_URL)}"><span>感想を送る</span>›</a></li>` : ''}
+  <li><button class="row" data-act="usage"><span>利用状況をコピー<small>日数と件数だけ。金額は含みません</small></span>›</button></li></ul>
+  <button class="link over gap" data-act="reset">すべての記録と設定を削除</button><p class="sub gap">Aria ${VERSION}</p>`;
+}
+function invest() {
+  const A = num('aria_asset', 0), M = num('aria_monthly', 0), T = num('aria_fire_target', 5000), G = num('aria_age', 30), br = list('aria_breakdown'), al = list('aria_allocation'), ch = list('aria_checklist');
+  const mk = today().slice(0, 7), pct = T > 0 ? Math.min(100, A / T * 100) : 0;
+  return `<a href="#more">‹ 設定</a><h1 class="gap">積立と資産のメモ</h1><p class="big2">${A.toLocaleString()}万円</p><div class="bar"><span data-w="${pct}"></span></div><p class="sub">目標${T.toLocaleString()}万円の${Math.floor(pct)}%</p>
+  <h2>目標に届く年齢の試算</h2><div class="sims">${[6, 4, 2].map(r => { const n = C.fireMonths(A, M, T, r / 100); return `<div><small>年${r}%</small><b>${n === null ? '50年超' : Math.floor(G + n / 12) + '歳'}</b><small>5年後 ${C.after(A, M, r / 100, 5).toLocaleString()}万円</small></div>`; }).join('')}</div>
+  <p class="sub gap">利回りがずっと一定と仮定した計算です。税金・手数料・物価は含みません。</p>
+  <h2>前提</h2>${fld('ia', 'aria_asset', '今の資産', '万円', A)}${fld('im', 'aria_monthly', '毎月の積立', '万円', M)}${fld('it', 'aria_fire_target', '目標', '万円', T)}${fld('ig', 'aria_age', '年齢', '歳', G)}
+  <h2>今月の積立チェック</h2><ul class="rows">${ch.map((c, i) => { const k = `aria_check_${mk}_dyn${i}`, on = get(k) === '1'; return `<li><button class="row" data-act="check" data-k="${k}" aria-pressed="${on}"><span>${esc(c.main)}${c.sub ? `<small>${esc(c.sub)}</small>` : ''}</span><b>${on ? '済み' : '未確認'}</b></button></li>`; }).join('')}</ul>
+  ${editor('aria_checklist', ch, 'main', 'sub', 'チェック項目を編集', '例：積立の引き落とし', '補足')}
+  <h2>内訳</h2><ul class="rows">${br.map(b => `<li class="row"><span>${esc(b.label)}</span><b>${Number(b.amount) || 0}万円</b></li>`).join('')}</ul>${editor('aria_breakdown', br, 'label', 'amount', '資産の内訳を編集', '例：投資信託', '万円')}
+  <h2>毎月の配分</h2><ul class="rows">${al.map(b => `<li class="row"><span>${esc(b.label)}</span><b>${Number(b.amount) || 0}万円</b></li>`).join('')}</ul>${editor('aria_allocation', al, 'label', 'amount', '積立の配分を編集', '例：全世界株式', '万円')}`;
+}
+const eRow = (a, b, pa, pb) => `<div class="er"><input value="${esc(a)}" placeholder="${pa}" aria-label="${pa}"><input value="${esc(b)}" placeholder="${pb}" aria-label="${pb}"><button data-act="erdel" aria-label="この行を削除">×</button></div>`;
+function editor(k, arr, f1, f2, title, pa, pb) {
+  return `<details data-ed="${k}" data-f1="${f1}" data-f2="${f2}" data-pa="${pa}" data-pb="${pb}"><summary>${title}</summary><div class="ers">${(arr.length ? arr : [{}]).map(x => eRow(x[f1] || '', x[f2] || '', pa, pb)).join('')}</div><div class="two"><button class="btn" data-act="eradd">行を追加</button><button class="btn main" data-act="ersave">保存する</button></div></details>`;
+}
+function help() {
+  const q = (s, b) => `<details><summary>${s}</summary><p>${b}</p></details>`;
+  return `<a href="#more">‹ 設定</a><h1 class="gap">使い方とプライバシー</h1>
+  ${q('買う前に確かめる', '＋を押して金額を入れると、買ったあとの今日の残りと、明日からの1日予算が出ます。買うなら「記録する」、やめるなら「見送る」を押します。')}
+  ${q('今日の金額の決まり方', '1日の予算に、これまでの余りや使いすぎを、今日を含む残りの日数で割って足し引きします。未入力の日は予算どおり使ったとみなします。月が変わると計算は最初からになります。')}
+  ${q('データの保存先', '記録はこの端末のブラウザの中だけに保存されます。Ariaが記録を外部へ送ることはなく、広告や行動分析の仕組みも入れていません。ページの配信元には、通常のアクセス記録が残ることがあります。')}
+  ${q('機種変更と故障への備え', 'ブラウザのデータを消すと記録も消えます。設定の「バックアップを保存する」で定期的に保存し、新しい端末で「復元する」を選んでください。バックアップは暗号化されません。保管場所に注意してください。')}
+  ${q('ホーム画面に追加する', 'iPhoneはSafariの共有ボタンから、AndroidはChromeのメニューから「ホーム画面に追加」を選びます。iPhoneでは、追加前のSafariと記録が分かれることがあります。先にバックアップを保存してください。')}
+  ${q('ふりかえりの点数', '55点を基準に、予算との差・一言の有無・ストレス度で40〜100点になります。決まった計算式によるもので、AIの評価ではありません。')}`;
+}
+
+/* ---- 入力シート ---- */
+let E = null;
+function openSheet(o) {
+  E = Object.assign({ amt: '', big: '', sub: '', memo: '', date: today(), kind: 'out', edit: null }, o);
+  drawSheet(); $('#sheet').showModal();
+}
+function order() {
+  const n = {}, m = records(); Object.keys(m).sort().slice(-60).forEach(k => m[k].items.forEach(i => { const b = C.bigOf(i); n[b] = (n[b] || 0) + 1; }));
+  return Object.keys(C.CATEGORIES).map((k, i) => [k, n[k] || 0, i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]);
+}
+function checkHtml() {
+  const amt = +E.amt || 0, m = records(), t = today(), D = budget(), sign = E.kind === 'inc' ? -1 : 1;
+  if (E.edit) { const r = m[E.edit.date]; if (r) { if (E.edit.i === 'inc') r.income = 0; else r.items.splice(E.edit.i, 1); } }
+  const base = C.allowance(m, t, D);
+  if (E.date !== t) { const r = m[E.date] || (m[E.date] = C.normalize(blank(E.date))); r.items.push({ cat: '', amt: sign > 0 ? amt : 0 }); if (sign < 0) r.income += amt; }
+  const a = C.allowance(m, t, D, E.date === t ? amt * sign : 0), c = (x, y) => `${amt && x !== y ? `<s>${yen(x)}</s>` : ''}<b class="${y < 0 ? 'over' : ''}">${yen(y)}</b>`;
+  if (E.date.slice(0, 7) !== t.slice(0, 7)) return '<div><small>過去の月の記録です</small><b>今月の予算は変わりません</b></div>';
+  return `<div><small>今日の残り</small>${c(base.left, a.left)}</div><div><small>${a.tomorrow === null ? '今月の残り' : '明日からの1日'}</small>${a.tomorrow === null ? c(base.monthLeft, a.monthLeft) : c(base.tomorrow, a.tomorrow)}</div>`;
+}
+function drawSheet() {
+  const chips = E.kind === 'out' ? `<div class="chips" role="group" aria-label="カテゴリ">${(E.ord = E.ord || order()).map(k => `<button data-act="big" data-v="${k}" aria-pressed="${E.big === k}">${k}</button>`).join('')}</div>
+  ${E.big ? `<div class="chips" role="group" aria-label="細かい分類（任意）">${C.CATEGORIES[E.big].map(k => `<button data-act="sub" data-v="${k}" aria-pressed="${E.sub === k}">${k}</button>`).join('')}</div>` : ''}` : '';
+  const sc = [...document.querySelectorAll('#sheet .chips')].map(x => x.scrollLeft);
+  $('#sheet').innerHTML = `<div class="head">${E.edit ? `<button class="link over" data-act="delitem">削除</button>` : `<div class="seg"><button data-act="kind" data-v="out" aria-pressed="${E.kind === 'out'}">支出</button><button data-act="kind" data-v="inc" aria-pressed="${E.kind === 'inc'}">臨時収入</button></div>`}<button class="link" data-act="close">閉じる</button></div>
+  <div class="amt" aria-live="polite"></div><div class="check"></div>${chips}
+  <div class="line"><input type="date" id="ed" aria-label="日付" value="${E.date}" max="${today()}"><input id="em" maxlength="60" placeholder="メモ（任意）" aria-label="メモ" value="${esc(E.memo)}" ${E.kind === 'inc' ? 'hidden' : ''}></div>
+  <div class="keys">${['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '00', '0', '000'].map(k => `<button data-act="key" data-v="${k}" ${k === 'C' ? 'aria-label="消去"' : k === '⌫' ? 'aria-label="1文字消す"' : ''}>${k}</button>`).join('')}</div>
+  <div class="foot ${E.edit || E.kind === 'inc' ? '' : 'acts'}">${E.edit || E.kind === 'inc' ? '' : '<button class="btn" data-act="skip">見送る</button>'}<button class="btn main" data-act="save"></button></div>`;
+  document.querySelectorAll('#sheet .chips').forEach((x, i) => { x.scrollLeft = sc[i] || 0; });
+  paint();
+}
+function paint() {
+  const amt = +E.amt || 0, need = E.kind === 'out' && !E.big;
+  $('#sheet .amt').textContent = yen(amt); $('#sheet .check').innerHTML = checkHtml();
+  const b = $('#sheet [data-act=save]'); b.disabled = !amt || need; b.textContent = !amt ? '金額を入力' : need ? 'カテゴリを選ぶ' : E.edit ? '変更を保存' : '記録する';
+  const s = $('#sheet [data-act=skip]'); if (s) s.disabled = !amt;
+}
+function key(v) {
+  if (v === 'C') E.amt = ''; else if (v === '⌫') E.amt = E.amt.slice(0, -1);
+  else { const n = (E.amt + v).replace(/^0+/, ''); if (n.length <= 7) E.amt = n; }
+  paint();
+}
+function save() {
+  if ($('#sheet [data-act=save]').disabled) return;
+  const amt = +E.amt, m = records(), ch = {}, touch = new Set([E.date]);
+  if (E.edit) { const r = m[E.edit.date]; if (!r) { $('#sheet').close(); return render(); } touch.add(E.edit.date); if (E.edit.i === 'inc') r.income = 0; }
+  const r = m[E.date] || (m[E.date] = blank(E.date));
+  if (E.kind === 'inc') r.income += amt;
+  else {
+    const it = { cat: E.sub || plain(E.big), big: E.big, sub: E.sub, amt }; if (E.memo.trim()) it.memo = E.memo.trim();
+    if (E.edit && E.edit.date === E.date) r.items[E.edit.i] = it;
+    else { if (E.edit) m[E.edit.date].items.splice(E.edit.i, 1); r.items.push(it); }
+  }
+  touch.forEach(k => { ch['aria_' + k] = pack(m[k]); });
+  if (change(ch, (E.edit ? '変更しました ' : '記録しました ') + yen(amt))) { $('#sheet').close(); persist(); render(); }
+}
+
+/* ---- ふりかえり ---- */
+let V = null;
+function review(k) {
+  const r = records()[k] || blank(k); V = { k, mood: r.mood || '', stress: r.stress || '' };
+  const pr = (a, n, v) => `<button data-act="rv" data-n="${n}" data-v="${a}" aria-pressed="${v === a}">${a}</button>`;
+  dlg(`<h2>${label(k)}のふりかえり</h2><p class="sub">どれも任意です。</p><b>気分</b><div class="moods">${['つらい', '普通', 'まあまあ', '最高'].map(a => pr(a, 'mood', V.mood)).join('')}</div>
+  <b>ストレス（5がいちばん強い）</b><div class="moods five">${['1', '2', '3', '4', '5'].map(a => pr(a, 'stress', V.stress)).join('')}</div>
+  <label><b>今日よかったこと</b><input id="pr" maxlength="100" placeholder="例：コンビニに寄らなかった" value="${esc(r.praise || '')}"></label>
+  <button class="btn main" data-act="rvsave">保存する</button>${r.savedAt ? '<button class="btn" data-act="post">Xに投稿する文を作る</button>' : ''}<button class="btn" data-act="closedlg">閉じる</button>`);
+}
+function saveReview() {
+  const r = records()[V.k] || blank(V.k); r.mood = V.mood; r.stress = V.stress; r.praise = $('#pr').value.trim();
+  const s = pack(r); if (!change({ ['aria_' + V.k]: s }, null)) return false;
+  render(); return JSON.parse(s);
+}
+function postText(r) {
+  const top = r.items.slice().sort((a, b) => b.amt - a.amt).slice(0, 3).map(i => (i.sub || plain(C.bigOf(i))) + yen(i.amt)).join('、');
+  const sk = skips().filter(s => s.dateKey === r.dateKey).reduce((a, x) => a + x.amt, 0), df = r.budget - r.net;
+  const L = [`${md(r.dateKey)} #1日予算チャレンジ`, `使ったお金 ${yen(r.net)}（予算${yen(r.budget)}）`, df >= 0 ? `予算内、${yen(df)}余り` : `${yen(-df)}超過`];
+  if (sk) L.push(`買わずに見送り ${yen(sk)}`); if (top) L.push('内訳 ' + top); if (r.praise) L.push('よかったこと ' + r.praise);
+  while (C.xLen(L.join('\n')) > 280) L.pop(); return L.join('\n');
+}
+
+/* ---- ダイアログ・通知・ファイル ---- */
+const dlg = h => { $('#dlg').innerHTML = h; if (!$('#dlg').open) $('#dlg').showModal(); };
+let tt; function toast(msg, undo) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button>元に戻す</button>' : ''}`; t.hidden = false;
+  if (undo) t.lastChild.onclick = undo; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, undo ? 8000 : 5000);
+}
+const persist = () => { try { navigator.storage.persist().catch(() => {}); } catch (e) {} };
+async function saveFile(name, text, type) {
+  const f = new File([text], name, { type });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); return true;
+}
+function backupText() {
+  const st = {}; keys().filter(C.isSetting).forEach(k => { st[k] = get(k); });
+  return JSON.stringify({ app: 'aria', version: 3, exportedAt: new Date().toISOString(), records: Object.values(records()), skips: skips(), settings: st }, null, 1);
+}
+async function backup() {
+  if (await saveFile(`aria_backup_${today()}.json`, backupText(), 'application/json')) { change({ aria_last_backup: new Date().toISOString() }, 'バックアップを書き出しました。ファイルがあるか確認してください', false); render(); }
+}
+let B = null;
+async function readFile(f) {
+  try { if (f.size > 2e7) throw new Error('ファイルが大きすぎます'); B = C.parseBackup(await f.text()); } catch (e) { return dlg(`<h2>復元できません</h2><p>${esc(e.message)}</p><button class="btn" data-act="closedlg">閉じる</button>`); }
+  const m = records(), n = Object.keys(B.records).length, dup = Object.keys(B.records).filter(k => m[k]).length, cur = Object.keys(m).length;
+  dlg(`<h2>バックアップの内容</h2><p>日ごとの記録 <b>${n}日分</b>、見送り <b>${B.skips.length}件</b>、設定 <b>${Object.keys(B.settings).length ? 'あり' : 'なし'}</b></p>${B.bad ? `<p class="over">日付などが正しくない${B.bad}件は読み込みません。</p>` : ''}
+  ${cur ? `<p>この端末には${cur}日分の記録があります。${dup ? `${dup}日分は日付が重なっています。` : ''}</p>` : ''}
+  <button class="btn main" data-act="merge">${cur ? '今の記録を残して、足りない日だけ追加' : '復元する'}</button>${cur ? '<button class="btn warn" data-act="replace">今の記録を消して置き換える</button>' : ''}<button class="btn" data-act="closedlg">やめる</button>`);
+}
+function restoreAll(replace) {
+  const ch = {}, m = records();
+  if (replace) keys().forEach(k => { ch[k] = null; });
+  const wasBroken = k => !m[k] && get('aria_' + k) !== null;
+  for (const k in B.records) if (replace || !m[k] && !wasBroken(k)) ch['aria_' + k] = JSON.stringify(C.recalc(B.records[k], +(B.settings.aria_budget || budget())));
+  for (const k in B.settings) if (replace || get(k) === null) ch[k] = B.settings[k];
+  const s = replace ? [] : skips(), ids = new Set(s.map(x => x.id)); B.skips.forEach(x => ids.has(x.id) || s.push(x));
+  if (s.length) ch.aria_skips = JSON.stringify(s);
+  if (get('aria_budget') === null && !B.settings.aria_budget || replace && !B.settings.aria_budget) ch.aria_budget = String(budget());
+  $('#dlg').close(); if (change(ch, '復元しました')) render(true);
+}
+const copy = async t => { try { await navigator.clipboard.writeText(t); toast('コピーしました'); } catch (e) { dlg(`<h2>長押しでコピー</h2><pre>${esc(t)}</pre><button class="btn" data-act="closedlg">閉じる</button>`); } };
+
+/* ---- 操作 ---- */
+const acts = {
+  add: d => openSheet({ date: d.date || today() }), close: () => $('#sheet').close(), closedlg: () => $('#dlg').close(),
+  key: d => key(d.v), big: d => { E.big = E.big === d.v ? '' : d.v; E.sub = ''; drawSheet(); }, sub: d => { E.sub = E.sub === d.v ? '' : d.v; drawSheet(); },
+  kind: d => { E.kind = d.v; drawSheet(); }, save,
+  skip: () => { const a = skips(); a.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dateKey: E.date, amt: +E.amt, cat: E.big || C.OTHER });
+    if (change({ aria_skips: JSON.stringify(a) }, `${yen(+E.amt)}を見送りました`)) { $('#sheet').close(); render(); } },
+  delskip: d => { change({ aria_skips: JSON.stringify(skips().filter(x => x.id !== d.id)) }, '見送りを取り消しました'); render(); },
+  edit: d => { const r = records()[d.date]; if (!r) return render(); if (d.i === 'inc') return openSheet({ kind: 'inc', amt: String(r.income), date: d.date, edit: { date: d.date, i: 'inc' } });
+    const it = r.items[+d.i]; if (it) openSheet({ amt: String(it.amt), big: C.bigOf(it), sub: it.sub || (C.CATEGORIES[C.bigOf(it)].includes(it.cat) ? it.cat : ''), memo: it.memo || '', date: d.date, edit: { date: d.date, i: +d.i } }); },
+  delitem: () => { const r = records()[E.edit.date]; if (r) { if (E.edit.i === 'inc') r.income = 0; else r.items.splice(E.edit.i, 1); change({ ['aria_' + r.dateKey]: pack(r) }, '削除しました'); } $('#sheet').close(); render(); },
+  zero: d => { if (!records()[d.date] && get('aria_' + d.date) === null) change({ ['aria_' + d.date]: pack(blank(d.date)) }, `${md(d.date)}を¥0で記録しました`); render(); },
+  day: d => { const x = C.parseYmd(d.date); sel = d.date; ym = [x.getFullYear(), x.getMonth()]; location.hash = 'log'; },
+  pick: d => { sel = d.date; $('#logbody').innerHTML = logBody(); },
+  mon: d => { const x = new Date(ym[0], ym[1] + +d.n, 1); ym = [x.getFullYear(), x.getMonth()]; render(); },
+  delday: d => { change({ ['aria_' + d.date]: null }, `${md(d.date)}の記録を削除しました`); render(); },
+  review: d => review(d.date), rv: (d, b) => { V[d.n] = V[d.n] === d.v ? '' : d.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === V[d.n])); },
+  rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast(`保存しました。${r.score}点です`); } },
+  post: () => { const r = saveReview(); if (!r) return; const t = postText(r); V.t = t; dlg(`<h2>投稿文</h2><pre>${esc(t)}</pre><p class="sub">金額も公開されます。内容を確かめてから投稿してください。</p><a class="btn main" target="_blank" rel="noopener" href="https://x.com/intent/post?text=${encodeURIComponent(t)}">Xを開く</a><button class="btn" data-act="cp">コピーする</button><button class="btn" data-act="closedlg">閉じる</button>`); },
+  cp: () => copy(V.t), backup, csv: () => saveFile(`aria_${today()}.csv`, C.toCsv(records()), 'text/csv'), import: () => $('#file').click(),
+  merge: () => restoreAll(false), replace: () => restoreAll(true),
+  begin: () => { const n = C.int(raw($('#m0').value)); const D = Math.max(1, Math.floor(n / +$('#m0').dataset.days)); if (n > 0 && change({ aria_budget: String(D) }, null)) { location.hash = 'home'; persist(); render(true); } },
+  usage: () => { const m = records(), k = Object.keys(m).sort(); copy(`Aria ${VERSION} 利用状況\n最初の記録 ${k[0] || 'なし'}\n記録した日数 ${k.length}\n支出の件数 ${k.reduce((s, x) => s + m[x].items.length, 0)}\n見送りの件数 ${skips().length}`); },
+  check: d => { change({ [d.k]: get(d.k) === '1' ? '0' : '1' }, null); render(); },
+  eradd: (d, b) => { const e = b.closest('details'); e.querySelector('.ers').insertAdjacentHTML('beforeend', eRow('', '', e.dataset.pa, e.dataset.pb)); },
+  erdel: (d, b) => b.parentNode.remove(),
+  ersave: (d, b) => { const e = b.closest('details'), x = e.dataset, a = [...e.querySelectorAll('.er')].map(r => { const i = r.querySelectorAll('input'), v = i[1].value.trim(); return { [x.f1]: i[0].value.trim(), [x.f2]: x.f2 === 'amount' ? Math.max(0, parseFloat(raw(v)) || 0) : v }; }).filter(o => o[x.f1]);
+    const ch = { [x.ed]: JSON.stringify(a) };
+    /* チェックは並び順で保存されるため、項目を変えたら今月分を付け替える */
+    if (x.ed === 'aria_checklist') { const mk = `aria_check_${today().slice(0, 7)}_dyn`, on = list(x.ed).filter((c, i) => get(mk + i) === '1').map(c => c.main); for (let i = 0; i < Math.max(a.length, list(x.ed).length); i++) ch[mk + i] = a[i] && on.includes(a[i].main) ? '1' : null; }
+    change(ch, '保存しました'); render(); },
+  reset: () => dlg('<h2>すべて削除しますか？</h2><p>記録・見送り・予算・積立メモをこの端末から削除します。先にバックアップを保存してください。</p><button class="btn main" data-act="backup">バックアップを保存する</button><button class="btn warn" data-act="wipe">すべて削除する</button><button class="btn" data-act="closedlg">やめる</button>'),
+  wipe: () => { const ch = {}; keys().forEach(k => { ch[k] = null; }); $('#dlg').close(); location.hash = 'home'; change(ch, 'すべて削除しました'); render(true); },
+};
+const raw = s => String(s).replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[,，¥￥\s]/g, '');
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) acts[b.dataset.act](b.dataset, b);
+  else if (e.target.id === 'dlg') e.target.close(); });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'em') E.memo = t.value;
+  else if (t.dataset.input === 'search') { q = t.value; $('#logbody').innerHTML = logBody(); }
+  else if (t.dataset.input === 'start') { const n = C.int(raw(t.value)), D = Math.floor(n / +t.dataset.days); $('#m1').textContent = n > 0 ? `1日あたり ${yen(D)}` : `今月は${t.dataset.days}日あります`; $('[data-act=begin]').disabled = D < 1; }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'file') { if (t.files[0]) readFile(t.files[0]); t.value = ''; }
+  else if (t.id === 'ed') { if (C.parseYmd(t.value) && t.value <= today()) E.date = t.value; else t.value = E.date; paint(); }
+  else if (t.dataset.set) {
+    const k = t.dataset.set, s = raw(t.value), v = s === '' ? null : C.cleanSetting(k, s);
+    if (v === null) { toast(k === 'aria_budget' ? '1円以上の数字を入力してください' : '0以上の数字を入力してください'); return render(); }
+    const x = k === 'aria_budget' ? String(Math.max(1, Math.round(+v))) : v, ch = { [k]: x };
+    /* 予算を持たない旧記録には、変更前の予算を書き込んで判定を固定する */
+    if (k === 'aria_budget') { const m = records(), D = budget(); Object.values(m).forEach(r => { if (r.budget == null) ch['aria_' + r.dateKey] = JSON.stringify(C.recalc(r, D)); }); const r = m[today()]; if (r) { r.budget = +x; ch['aria_' + r.dateKey] = pack(r); } }
+    change(ch, '変更しました'); render();
+  }
+});
+document.addEventListener('keydown', e => { if (!$('#sheet').open || e.target.matches('input')) return; if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('⌫'); });
+addEventListener('hashchange', () => render(true));
+/* 日付をまたいで開きっぱなしでも、戻ったときに今日へ更新する */
+let shown = today();
+const refresh = () => { if (document.hidden) return; if (shown !== today()) { shown = today(); ym = sel = null; if (!$('#sheet').open && !$('#dlg').open) render(); } };
+document.addEventListener('visibilitychange', refresh); setInterval(refresh, 30000);
+addEventListener('storage', () => { if (!$('#sheet').open && !$('#dlg').open) render(); });
+if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+render();
+})();
