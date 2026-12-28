@@ -120,7 +120,7 @@ function score(map, k, D) {
     ['その日の予算', Math.round(n <= 0 ? 60 : n <= B ? 60 - 20 * n / B : Math.max(0, 40 - 40 * (n - B) / B)), 60],
     ['今月のペース', Math.round(pace >= 0 ? 25 : Math.max(0, 25 + 25 * pace / (B * 5))), 25],
     ['記録の継続', c * 2, 10],
-    ['ふりかえり', r.praise ? 5 : 0, 5]];
+    ['今日の一言', r.praise ? 5 : 0, 5]];
   return { total: parts.reduce((s, p) => s + p[1], 0), parts, pace };
 }
 /* 積立シミュレーション(万円)。50年で届かなければ null */
@@ -138,7 +138,7 @@ function cleanSetting(k, v) {
   if (typeof v !== 'string' || v.length > 20000 || !isSetting(k)) return null;
   if (/^aria_check_/.test(k)) return v === '1' ? '1' : '0';
   if (k === 'aria_voice' || k === 'aria_tags') return str(v.replace(/[\r\n\t]+/g, ' ').trim(), k === 'aria_tags' ? 80 : 120);
-  if (k === 'aria_post_len') return v === '1' ? '1' : '4';
+  if (k === 'aria_post_len') return v === '1' || v === 'w' ? v : '2';
   if (k === 'aria_hide_amount') return v === '1' ? '1' : '0';
   if (/breakdown|allocation|checklist/.test(k)) {
     try {

@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 const C = Core, $ = s => document.querySelector(s);
-const VERSION = '6.3.0';
+const VERSION = '6.4.0';
 const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -199,7 +199,7 @@ function help() {
   ${q('データの保存先', '記録はこの端末のブラウザの中だけに保存されます。通常の利用で、Ariaが記録を外部へ送ることはありません。広告や行動分析の仕組みも入れていません。例外は、本人がAIコメントの接続を設定してボタンを押したときだけです。ページの配信元には、通常のアクセス記録が残ることがあります。')}
   ${q('機種変更と故障への備え', 'ブラウザのデータを消すと記録も消えます。設定の「バックアップを保存する」で定期的に保存し、新しい端末で「復元する」を選んでください。バックアップは暗号化されません。保管場所に注意してください。')}
   ${q('ホーム画面に追加する', 'iPhoneはSafariの共有ボタンから、AndroidはChromeのメニューから「ホーム画面に追加」を選びます。iPhoneでは、追加前のSafariと記録が分かれることがあります。先にバックアップを保存してください。')}
-  ${q('ふりかえりの点数', 'その日の予算が60点、今月のペースが25点、5日続けた記録が10点、ふりかえりの一言が5点で、合計100点です。気分やストレスは点に入りません。決まった計算式によるもので、AIの評価ではありません。')}`;
+  ${q('評点の決まり方', 'その日の予算が60点、今月のペースが25点、5日続けた記録が10点、今日の一言が5点で、合計100点です。気分やストレスは点に入りません。決まった計算式によるもので、AIの評価ではありません。')}`;
 }
 
 /* ---- 入力シート ---- */
@@ -266,7 +266,7 @@ function review(k) {
   const pr = (a, n, v) => `<button data-act="rv" data-n="${n}" data-v="${a}" aria-pressed="${v === a}">${a}</button>`;
   dlg(`<h2>${label(k)}のふりかえり</h2><p class="sub">どれも任意です。</p><b>気分</b><div class="moods">${['つらい', '普通', 'まあまあ', '最高'].map(a => pr(a, 'mood', V.mood)).join('')}</div>
   <b>ストレス（5がいちばん強い）</b><div class="moods five">${['1', '2', '3', '4', '5'].map(a => pr(a, 'stress', V.stress)).join('')}</div>
-  <label><b>今日よかったこと</b><input id="pr" maxlength="100" placeholder="例：コンビニに寄らなかった" value="${esc(r.praise || '')}"></label>
+  <label><b>今日の一言（言い訳・本音・ツッコミ）</b><input id="pr" maxlength="100" placeholder="例：これは必要経費" value="${esc(r.praise || '')}"></label>
   <button class="btn main" data-act="rvsave">保存する</button><button class="btn" data-act="closedlg">閉じる</button>`);
 }
 function saveReview() {
@@ -288,27 +288,34 @@ function facts(k) {
 }
 const aiOf = r => r.ai && typeof r.ai === 'object' && r.ai.short ? { short: String(r.ai.short).slice(0, 80), long: String(r.ai.long || '').slice(0, 300), stale: r.ai.net !== C.netOf(r) } : null;
 const extraTags = () => (get('aria_tags') || '').trim();
-/* 1本目の投稿。長いときは省いてよい行から落とし、評点・支出・予算対比・タグは必ず残す */
-function postText(k, slot) {
-  const f = facts(k), d = f.B - f.net, ai = slot ? { short: slot } : aiOf(f.r), h = hide(), D8 = C.parseYmd(k), t = extraTags();
+/* Ariaの査定。冷たいが事実は正確に。医療と冠婚葬祭のある日は茶化さない */
+const grave = r => r.items.some(i => C.bigOf(i) === '💊 健康・医療' || i.sub === '冠婚葬祭');
+function verdict(k) {
+  const f = facts(k), h = hide(), y = v => h ? '' : yen(v), n = Math.floor(C.parseYmd(k).getTime() / 864e5), pick = a => a[n % a.length], over = f.net - f.B, top = f.cats[0], pct = Math.round(f.gross / f.B * 100);
+  if (grave(f.r)) return over > 0 ? '必要な支出です。残りの日の予算で調整しましょう。' : '予算内です。今日はそれで十分です。';
+  if (over > 0) { const a = [`支出は予算の${pct}%です。予算という言葉の意味を確認してください。`, f.a.tomorrow > 0 && !h ? `明日から1日${yen(f.a.tomorrow)}です。今日の分は、未来のあなたが払います。` : '今日の分は、残りの日のあなたが払います。'];
+    if (top) a.push(f.net - top[1] <= f.B ? `「${top[0]}」がなければ予算内でした。見直しが最も効果的です。` : `「${top[0]}」がなくても予算超過でした。犯人は一人ではありません。`); return pick(a); }
+  if (f.gross === 0) return pick(['支出ゼロです。記録忘れでないことを祈ります。', '支出ゼロです。明日の反動に備えます。']);
+  if (f.r.income) return f.gross > f.B ? `臨時収入がなければ${h ? '' : yen(f.gross - f.B) + 'の'}超過です。達成と呼ぶのは早いです。` : pick(['臨時収入を除いても予算内でした。では、入った分の行き先は？', '臨時収入は実力に含めません。それでも予算内なので、認めます。']);
+  if (-over < f.B * .1) return `残り${h ? 'わずか' : yen(-over)}。達成ですが、余裕とは言いません。`;
+  return pick([`${h ? '余りが出ました' : yen(-over) + '余り'}。行き先を決めないと、明日のあなたが使います。`, '予算内です。褒めるのは月末まで待ちます。', `予算の${pct}%で終了。できるなら、なぜ昨日もやらなかったのですか。`.replace('できるなら、なぜ昨日もやらなかったのですか', '再現できて初めて実力です')]);
+}
+/* AIを使わない投稿。長いときは内訳→一言の順に縮め、結果とAriaの査定は残す */
+function postText(k) {
+  const f = facts(k), h = hide(), ai = aiOf(f.r), t = ['#1日予算チャレンジ', extraTags()].filter(Boolean).join(' '), d = f.B - f.net;
   const sub = {}; f.r.items.forEach(i => { const n = i.sub || plain(C.bigOf(i)); sub[n] = (sub[n] || 0) + i.amt; });
   const top = Object.entries(sub).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + (h ? '' : yen(x[1]))).join(' ');
-  const L = [[1, `${D8.getFullYear()}/${D8.getMonth() + 1}/${D8.getDate()}(${'日月火水木金土'[D8.getDay()]}) #1日予算チャレンジ ${d >= 0 ? '達成🙋' : '未達成💦'}`], [1, `評点：${f.sc.total}点`]];
-  if (!h) L.push([1, `支出：${yen(f.gross)}${f.r.income ? `（臨時収入 ${yen(f.r.income)}）` : ''}`]);
-  if (top) L.push([3, '内訳：' + top]);
-  if (!h) L.push([1, `予算対比：${d >= 0 ? '+' + yen(d) : '△' + yen(-d)}`]);
-  if (f.skipped) L.push([4, h ? '買わずに見送りあり' : '見送り：' + yen(f.skipped)]);
-  if (ai) L.push([1, ai.short]);
-  if (f.r.praise) L.push([5, 'よかったこと：' + f.r.praise]);
-  if (t) L.push([2, t]);
-  const text = () => L.map(x => x[1]).join('\n');
-  for (let p = 5; p > 1 && C.xLen(text()) > 280; p--) { const q = L.findIndex(x => x[0] === p); if (q >= 0) L.splice(q, 1); }
-  return text();
+  const head = h ? `${md(k)}は予算の${Math.round(f.gross / f.B * 100)}%。${d >= 0 ? '達成' : '未達成'}で${f.sc.total}点。` : `1日${yen(f.B)}の予算で、${md(k)}は${yen(f.gross)}。${f.r.income ? `臨時収入${yen(f.r.income)}込みで` : ''}${d >= 0 ? '達成' : '未達成'}、${f.sc.total}点。`;
+  const mk = (a, w) => [head, a ? '内訳：' + top : '', '', `Aria「${ai ? ai.short.replace(/。$/, '') : verdict(k).replace(/。$/, '').replace(/「/g, '『').replace(/」/g, '』')}」`, w ? `私「${w}」` : '', '', t].filter((x, i, A) => x || (i === 2 || i === 5)).join('\n');
+  let w = (f.r.praise || '').trim(), a = !!top, x = mk(a, w);
+  if (C.xLen(x) > 280) { a = false; x = mk(a, w); }
+  while (C.xLen(x) > 280 && w) { w = w.replace(/…$/, '').slice(0, -4); w = w ? w + '…' : ''; x = mk(a, w); }
+  return x;
 }
 function reportText(k, bare) {
   const f = facts(k), d = f.B - f.net, ai = bare ? null : aiOf(f.r);
   return [`${label(k)}の家計レポート`, `評点 ${f.sc.total}点（${f.sc.parts.map(p => `${p[0]}${p[1]}/${p[2]}`).join('、')}）`, `使ったお金 ${yen(f.net)}、予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`,
-    f.cats.length ? '内訳 ' + f.cats.map(c => c[0] + yen(c[1])).join('、') : '', f.skipped ? `見送り ${yen(f.skipped)}` : '', f.a.tomorrow === null ? `今月の残り ${yen(f.a.monthLeft)}` : `翌日からの1日予算 ${yen(f.a.tomorrow)}`, f.r.praise ? 'よかったこと ' + f.r.praise : '', ai ? 'AIコメント ' + ai.long : ''].filter(Boolean).join('\n');
+    f.cats.length ? '内訳 ' + f.cats.map(c => c[0] + yen(c[1])).join('、') : '', f.skipped ? `見送り ${yen(f.skipped)}` : '', f.a.tomorrow === null ? `今月の残り ${yen(f.a.monthLeft)}` : `翌日からの1日予算 ${yen(f.a.tomorrow)}`, f.r.praise ? '本人の一言 ' + f.r.praise : '', ai ? 'AIコメント ' + ai.long : ''].filter(Boolean).join('\n');
 }
 /* AIに渡す比較材料。計算はすべてここで済ませ、AIには計算させない。データが足りない比較は出さない */
 function deep(k) {
@@ -326,50 +333,75 @@ function deep(k) {
   const g1 = f.B - gross; if (g1) L.push(`仮に今日と同じ${g1 > 0 ? '余り' : '超過'}（臨時収入を除く${yen(Math.abs(g1))}）が毎日続くと：30日で${yen(Math.abs(g1) * 30)}、365日で${yen(Math.abs(g1) * 365)}`);
   return L.map(x => '・' + x).join('\n');
 }
-const ANGLES = ['臨時収入がなくても達成だったか、実力の収支を分けて見る', '毎日の小さな差より、突出した1日が月の結果を決める', '支出を「回数」と「1回の単価」に分け、どちらを動かすか選ぶ', '必ず来る不定期の支出は、月割りで先に取っておく', '余りは行き先を決めないと消えるので、貯蓄や積立へ先に移す', '削る支出と、満足があり残す支出を分ける', '比べる相手は他人ではなく、先月や先週の自分', '予算超過は失敗ではなく、予算の見積もりを直す材料', '資産形成の元手は、利回りより先に毎月残る額で決まる', '生活費の水準が分かると、必要な備えの額も決められる'];
-const long = () => get('aria_post_len') !== '1';
+const mode = () => { const v = get('aria_post_len'); return v === '1' || v === 'w' ? v : '2'; };
+/* 週次決算の材料。その日を含む直近7日 */
+function week(k) {
+  const m = records(), D = budget(), d = []; for (let i = 6; i >= 0; i--) { const x = C.addDays(k, -i), r = m[x]; if (r) { const net = C.netOf(r), B = C.budOf(r, D), c = facts(x); d.push({ x, r, net, B, g: net + r.income, win: net <= B, top: c.cats[0], sc: c.sc.total }); } }
+  return d;
+}
+function weekText(k) {
+  const d = week(k), sm = f => d.reduce((a, x) => a + f(x), 0), g = sm(x => x.g), B = sm(x => x.B), inc = sm(x => x.r.income), hi = d.slice().sort((a, b) => b.g - a.g)[0], sg = n => n >= 0 ? yen(n) + '余り' : yen(-n) + '超過', cat = {};
+  d.forEach(x => x.r.items.forEach(i => { const b = plain(C.bigOf(i)); cat[b] = cat[b] || [0, 0]; cat[b][0] += i.amt; cat[b][1]++; }));
+  return `期間：${md(d[0].x)}〜${md(d[d.length - 1].x)}（記録${d.length}日）
+戦績：${d.filter(x => x.win).length}勝${d.filter(x => !x.win).length}敗、平均${Math.round(sm(x => x.sc) / d.length)}点
+支出計：${yen(g)}（予算計${yen(B)}に対して${sg(B - g + inc)}${inc ? `、臨時収入${yen(inc)}を除くと${sg(B - g)}` : ''}）
+支出が最も多い日：${label(hi.x)} ${yen(hi.g)}${g ? `、期間の支出の${Math.round(hi.g / g * 100)}%` : ''}
+カテゴリ：${Object.entries(cat).sort((a, b) => b[1][0] - a[1][0]).slice(0, 5).map(([n, v]) => `${n}${yen(v[0])}（${v[1]}件）`).join('、') || 'なし'}
+日ごと：
+${d.map(x => `・${label(x.x)} ${x.win ? '勝ち' : '負け'} 支出${yen(x.g)}${x.r.income ? ` 臨時収入${yen(x.r.income)}` : ''} ${x.sc}点${x.top ? ' 最大は' + x.top[0] : ''}${x.r.praise ? ' 一言「' + x.r.praise + '」' : ''}`).join('\n')}`;
+}
 function askText(k) {
-  const v = (get('aria_voice') || '').trim(), n = Math.floor(C.parseYmd(k).getTime() / 864e5), a = [0, 3, 7].map(x => ANGLES[(n + x) % ANGLES.length]);
-  const rule = `・数字は「データ」にあるものだけを使う。自分で計算した数字、一般的な統計、利回り、制度の数字は書かない
-・データにない事情や気持ちを想像で書かない。比較データがない項目には触れない
-・個別の銘柄や商品名、売買の勧め、利益の約束、著名人の言葉、研究の引用、行動経済学の用語を入れない
-・「大切です」「意識しましょう」で終わる一般論、説教、大げさな褒め言葉を避ける${v ? `\n・書き手の立場と口調：${v}` : ''}`;
-  const data = `データ（Ariaが計算済み）
-${reportText(k, true)}
-${deep(k)}`;
-  if (!long()) { const pad = '字'.repeat(45); return `次の家計データを読み、Xに投稿する文を完成させてください。
+  const v = (get('aria_voice') || '').trim(), f = facts(k), t = ['#1日予算チャレンジ', extraTags()].filter(Boolean).join(' '), M = mode(), w = (f.r.praise || '').trim(), dl = M === 'w' ? week(k) : [], gr = M === 'w' ? dl.some(x => grave(x.r)) : grave(f.r);
+  const cast = `登場人物
+・Aria：家計アプリの冷たい採点者。敬体で短く、数字だけを見て空気を読まない。言うことは正確
+・私：採点される本人。常体。言い訳やツッコミをするが、最後は数字を認める${v ? `\n・私の立場と口調：${v}` : ''}`;
+  const rule = `守ること
+・面白さは「正しいが空気を読まないAria」と「人間くさい私」のずれから出す。人や家族そのものを笑わない
+・起きたことを作らない。出来事や気持ちは「本人の一言」と支出の内訳から言える範囲だけにする。買った物や行事を推測で書かない
+・数字は「データ」にあるものだけを使い、自分で計算しない。一般的な統計、利回り、制度の話も書かない
+・説教、格言、「大切です」「意識しましょう」、大げさな褒め言葉、絵文字を使わない
+・個別の銘柄や商品名、売買の勧め、利益の約束、著名人の言葉、行動経済学の用語を入れない
+・1行目に日付やタグを置かない。1文を短くし、2〜3行ごとに空行を入れる${gr ? '\n・医療または冠婚葬祭の支出がある。その支出は冗談にせず、淡々と触れるか触れない' : ''}${hide() ? '\n・金額は書かず、割合・勝敗・件数で表す' : ''}
+・各投稿は130字以内（140字を超えない）。投稿ごとに別のコードブロックに入れ、ほかの説明は書かない`;
+  if (M === 'w') return `私の1週間の家計データから、Xの連投「週次決算」（4本）を作ってください。
 
-条件
-・下書きの【コメント】を、資産形成に役立つ気づきの一文（45字以内）に置き換える。ほかの行は変えない
-${rule}
-・完成した投稿文だけをコードブロックに入れて返す
-
-下書き
-${postText(k, pad).replace(pad, '【コメント】')}
-
-${data}`; }
-  return `私の1日の家計データから、Xの連投（4本）を作ってください。読んだ人が自分の家計にも使える気づきを持ち帰れる内容にします。
+${cast}
 
 構成
-1本目：下の「1本目」を一字も変えずに使う
-2本目：【今日の数字の読み方】表面の達成・未達成だけでは見えないことを、データの比較から1つ示す。根拠の数字を必ず入れる
-3本目：【気づき】2本目の事実から言える、ほかの人の家計にも当てはまる考え方を書く。「なぜそうなるのか」まで説明する
-4本目：【次の一手】明日やることを1つ、いつ・何を・どうするかまで具体的に書く。最後に読者への短い問いかけを添える
+1本目：戦績（◯勝◯敗）と、意外な結果を1つ。続きが読みたくなるところで止める
+2本目：今週の名場面。最も差がついた1日を、Ariaの査定と私の反論で描く
+3本目：ただし数字はAriaが正しい、と認める回。日ごとに見ると見えないことを1つ示し、なぜそうなるのか、ほかの人の家計にも当てはまる形で説明する
+4本目：来週の作戦を1つだけ具体的に書き、読者が一言で答えられる質問で終える。最後の行に ${t}
 
-気づきの切り口（データに最も合うものを1つ選ぶ。どれも合わなければ別の切り口でよい）
-${a.map(x => '・' + x).join('\n')}
+${rule}
 
-条件
-・2〜4本目は各100〜130字。140字を超えない。冒頭に「2/4」のように番号を付け、【】の見出しは書かない
-・2本目から4本目まで話を1つに絞り、つながりを持たせる
-${rule}${hide() ? '\n・金額は書かず、割合・日数・件数で表す' : ''}
-・2〜4本目にハッシュタグと絵文字を付けない
-・4本をそれぞれ別のコードブロックに入れ、ほかの説明は書かない
+データ（Ariaが計算済み）
+${weekText(k)}`;
+  const two = M === '2';
+  return `私の1日の家計データから、Xの投稿を${two ? '2本' : '1本'}作ってください。
 
-1本目
-${postText(k)}
+${cast}
 
-${data}`;
+構成
+1本目：その日の出来事と金額を1〜2行で言い、Ariaの点数と査定を引用し、私の短いツッコミで落とす。支出額と点数を必ず入れる${two ? `
+2本目：「ただ、数字はAriaが正しい」の気持ちで、1日だけ見ていては分からないことを比較データから1つ示す。最後は読者が自分の家計にも使える気づきを、教える口調ではなく自分の反省として書く` : ''}
+最後の投稿の末尾の行に ${t}
+
+文体の見本（調子だけをまねる。内容と数字は使わない）
+---
+雨の日に傘を買ったら、家計アプリに61点をつけられた。
+
+講評は「傘は家にもあります」。
+
+知ってる。家にあるのは知ってる。
+---
+${rule}
+
+データ（Ariaが計算済み）
+本人の一言：${w || 'なし（私のツッコミは、支出の内訳と査定から言えることだけで書く）'}
+Ariaの査定の例：${verdict(k)}
+${reportText(k, true)}
+${deep(k)}`;
 }
 function day() {
   dk = dk || today(); const f = facts(dk);
@@ -381,14 +413,16 @@ function day() {
   <h2>${d >= 0 ? `予算より${yen(d)}少なく終えました` : `予算を${yen(-d)}超えました`}</h2>
   <ul class="rows"><li class="row"><span>使ったお金</span><b>${yen(f.net)} / ${yen(f.B)}</b></li>${f.cats.map(c => `<li class="row"><span>${esc(c[0])}</span><b>${yen(c[1])}</b></li>`).join('')}${f.skipped ? `<li class="row"><span>買わずに見送り</span><b>${yen(f.skipped)}</b></li>` : ''}
   <li class="row"><span>${f.a.tomorrow === null ? '今月の残り' : '翌日からの1日予算'}</span><b>${yen(f.a.tomorrow === null ? f.a.monthLeft : f.a.tomorrow)}</b></li></ul>
-  <button class="btn gap" data-act="review" data-date="${dk}">${f.r.praise ? 'ふりかえりを編集する' : '今日よかったことを書く（+5点）'}</button>
+  <h2>Ariaの査定</h2><p class="say">${esc(ai ? ai.short : verdict(dk))}</p>
+  <label class="stack"><b>あなたの一言（言い訳・本音・ツッコミ）</b><input id="one" maxlength="100" value="${esc(f.r.praise || '')}" placeholder="例：これは必要経費"></label><p class="sub">投稿の面白さはここで決まります。書くと評点に5点入ります。</p><button class="link" data-act="review" data-date="${dk}">気分とストレスも記録する</button>
   ${on || ai ? `<h2>AIコメント</h2>${ai ? `<p>${esc(ai.long)}</p>${ai.stale ? '<p class="sub over">記録を変更する前のコメントです。</p>' : ''}` : '<p class="sub">この日の金額・カテゴリ・評点と、直近3回のコメントを送ります。メモ・気分・ストレス・よかったことは送りません。</p>'}
   ${on ? `<button class="btn ${ai ? '' : 'main'} gap" id="aib" data-act="aigen">${ai ? '作り直す' : 'AIコメントを作る'}</button>` : ''}<p class="sub over" id="aie" role="alert"></p>` : ''}
-  <h2>AIのコメントを付けて投稿</h2><p class="sub">依頼文をコピーし、ClaudeなどのAIに貼ると、投稿文が返ります。貼った内容はそのAIに送られます。</p>
-  <div class="seg wide" role="group" aria-label="投稿の長さ"><button data-act="plen" data-v="4" aria-pressed="${long()}">4本の連投</button><button data-act="plen" data-v="1" aria-pressed="${!long()}">1本だけ</button></div>
-  <button class="btn main gap" data-act="cpask">AIへの依頼文をコピーする</button><a class="btn gap" target="_blank" rel="noopener" href="https://claude.ai/new">Claudeを開く</a>
-  <details><summary>投稿の設定</summary><label class="stack"><b>書き手の立場と口調</b><input id="pv" data-set="aria_voice" maxlength="120" value="${esc(get('aria_voice') || '')}" placeholder="例：会社員。淡々とした常体で"></label><label class="stack"><b>追加のハッシュタグ</b><input id="pt" data-set="aria_tags" maxlength="80" value="${esc(get('aria_tags') || '')}" placeholder="例：#資産形成 #FIRE"></label></details>
-  <h2>${ai ? 'Xに投稿する文' : 'コメントなしで投稿'}</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
+  <h2>AIに投稿文を作ってもらう</h2>
+  <div class="seg wide" role="group" aria-label="投稿の種類">${[['2', '今日の2本'], ['1', '1本だけ'], ['w', '週次決算']].map(x => `<button data-act="plen" data-v="${x[0]}" aria-pressed="${mode() === x[0]}">${x[1]}</button>`).join('')}</div>
+  <p class="sub gap">${mode() === 'w' ? (week(dk).length < 4 ? `直近7日の記録が${week(dk).length}日分です。4日分から作れます。` : `${label(week(dk)[0].x)}からの${week(dk).length}日分を、4本の連投にします。`) : '依頼文をコピーしてClaudeなどのAIに貼ると、投稿文が返ります。'}貼った内容はそのAIに送られます。</p>
+  <button class="btn main gap" data-act="cpask" ${mode() === 'w' && week(dk).length < 4 ? 'disabled' : ''}>AIへの依頼文をコピーする</button><a class="btn gap" target="_blank" rel="noopener" href="https://claude.ai/new">Claudeを開く</a>
+  <details><summary>投稿の設定</summary><label class="stack"><b>書き手の立場と口調</b><input id="pv" data-set="aria_voice" maxlength="120" value="${esc(get('aria_voice') || '')}" placeholder="例：窓際の会社員。Ariaは自作アプリ"></label><label class="stack"><b>追加のハッシュタグ</b><input id="pt" data-set="aria_tags" maxlength="80" value="${esc(get('aria_tags') || '')}" placeholder="例：#資産形成 #FIRE"></label></details>
+  <h2>このまま投稿する</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
   <label class="tick"><input type="checkbox" id="ha" ${hide() ? 'checked' : ''}>金額を載せない</label>
   <button class="btn gap" data-act="cptw">投稿文をコピーする</button><div class="two gap"><a class="btn" id="twx" target="_blank" rel="noopener" href="${xUrl(t)}">Xを開く</a><button class="btn" data-act="cprep">レポートをコピー</button></div>`;
 }
@@ -523,6 +557,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'file') { if (t.files[0]) readFile(t.files[0]); t.value = ''; }
+  else if (t.id === 'one') { const x = records()[dk]; if (x) { x.praise = t.value.trim(); if (change({ ['aria_' + dk]: pack(x) }, '保存しました')) render(); } }
   else if (t.id === 'ha') { change({ aria_hide_amount: t.checked ? '1' : '0' }, null); render(); }
   else if (t.id === 'ed') { if (C.parseYmd(t.value) && t.value <= today()) E.date = t.value; else t.value = E.date; paint(); }
   else if (t.dataset.set) {
