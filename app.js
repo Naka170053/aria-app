@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 const C = Core, $ = s => document.querySelector(s);
-const VERSION = '6.1.1';
+const VERSION = '6.2.0';
 const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -287,8 +287,8 @@ function facts(k) {
     recent: Object.keys(m).filter(x => x < k && m[x].ai && m[x].ai.short).sort().slice(-3).map(x => String(m[x].ai.short)) };
 }
 const aiOf = r => r.ai && typeof r.ai === 'object' && r.ai.short ? { short: String(r.ai.short).slice(0, 80), long: String(r.ai.long || '').slice(0, 300), stale: r.ai.net !== C.netOf(r) } : null;
-function postText(k) {
-  const f = facts(k), d = f.B - f.net, ai = aiOf(f.r), h = hide(), z = v => h ? '' : ' ' + yen(v);
+function postText(k, slot) {
+  const f = facts(k), d = f.B - f.net, ai = slot ? { short: slot } : aiOf(f.r), h = hide(), z = v => h ? '' : ' ' + yen(v);
   const L = [`${md(k)}の家計 ${f.sc.total}点 #1日予算チャレンジ`, h ? (d >= 0 ? '1日の予算内で終了' : '1日の予算を超過') : `${yen(f.net)}／予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`];
   if (ai) L.push(ai.short);
   if (f.skipped) L.push(h ? '買わずに見送った買い物あり' : '買わずに見送り ' + yen(f.skipped));
@@ -296,10 +296,29 @@ function postText(k) {
   if (f.r.praise) L.push('よかったこと ' + f.r.praise);
   while (C.xLen(L.join('\n')) > 280) L.pop(); return L.join('\n');
 }
-function reportText(k) {
-  const f = facts(k), d = f.B - f.net, ai = aiOf(f.r);
+function reportText(k, bare) {
+  const f = facts(k), d = f.B - f.net, ai = bare ? null : aiOf(f.r);
   return [`${label(k)}の家計レポート`, `評点 ${f.sc.total}点（${f.sc.parts.map(p => `${p[0]}${p[1]}/${p[2]}`).join('、')}）`, `使ったお金 ${yen(f.net)}、予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`,
     f.cats.length ? '内訳 ' + f.cats.map(c => c[0] + yen(c[1])).join('、') : '', f.skipped ? `見送り ${yen(f.skipped)}` : '', f.a.tomorrow === null ? `今月の残り ${yen(f.a.monthLeft)}` : `翌日からの1日予算 ${yen(f.a.tomorrow)}`, f.r.praise ? 'よかったこと ' + f.r.praise : '', ai ? 'AIコメント ' + ai.long : ''].filter(Boolean).join('\n');
+}
+/* 自分のAIアプリに貼る依頼文。Ariaからは何も送らない。コメント45字分の余地を残して下書きを作る */
+const THEMES = ['先に貯蓄分を分けてから使う', '固定費の見直し', '生活費の備えを先に持つ', '投資の手数料を確かめる', '無理なく続く積立額にする', '買う前に少し待つ', '余ったお金の行き先を先に決める', '記録を次の行動に使う'];
+function askText(k) {
+  const pad = '字'.repeat(45), n = Math.floor(C.parseYmd(k).getTime() / 864e5);
+  return `次の家計データを読み、Xに投稿する文を完成させてください。
+
+条件
+・下書きの【コメント】を、資産形成に役立つ一文（45字以内）に置き換える。ほかの行は変えない
+・データにある事実だけに触れ、明日できる行動を1つ示す。今日の切り口は「${THEMES[n % THEMES.length]}」
+・コメントに数字、個別の銘柄や商品名、利益の約束、著名人の言葉、研究や統計の引用を入れない
+・説教、大げさな褒め言葉、絵文字を避ける
+・完成した投稿文だけをコードブロックに入れて返す
+
+下書き
+${postText(k, pad).replace(pad, '【コメント】')}
+
+家計データ（投稿には使わず、判断の材料にする）
+${reportText(k, true)}`;
 }
 function day() {
   dk = dk || today(); const f = facts(dk);
@@ -314,9 +333,11 @@ function day() {
   <button class="btn gap" data-act="review" data-date="${dk}">${f.r.praise ? 'ふりかえりを編集する' : '今日よかったことを書く（+5点）'}</button>
   ${on || ai ? `<h2>AIコメント</h2>${ai ? `<p>${esc(ai.long)}</p>${ai.stale ? '<p class="sub over">記録を変更する前のコメントです。</p>' : ''}` : '<p class="sub">この日の金額・カテゴリ・評点と、直近3回のコメントを送ります。メモ・気分・ストレス・よかったことは送りません。</p>'}
   ${on ? `<button class="btn ${ai ? '' : 'main'} gap" id="aib" data-act="aigen">${ai ? '作り直す' : 'AIコメントを作る'}</button>` : ''}<p class="sub over" id="aie" role="alert"></p>` : ''}
-  <h2>Xに投稿する文</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
+  <h2>AIのコメントを付けて投稿</h2><p class="sub">依頼文をコピーし、ClaudeなどのAIに貼ると、コメント入りの投稿文が返ります。貼った内容はそのAIに送られます。</p>
+  <button class="btn main gap" data-act="cpask">AIへの依頼文をコピーする</button><a class="btn gap" target="_blank" rel="noopener" href="https://claude.ai/new">Claudeを開く</a>
+  <h2>${ai ? 'Xに投稿する文' : 'コメントなしで投稿'}</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
   <label class="tick"><input type="checkbox" id="ha" ${hide() ? 'checked' : ''}>金額を載せない</label>
-  <button class="btn main gap" data-act="cptw">投稿文をコピーする</button><div class="two gap"><a class="btn" id="twx" target="_blank" rel="noopener" href="${xUrl(t)}">Xを開く</a><button class="btn" data-act="cprep">レポートをコピー</button></div>`;
+  <button class="btn gap" data-act="cptw">投稿文をコピーする</button><div class="two gap"><a class="btn" id="twx" target="_blank" rel="noopener" href="${xUrl(t)}">Xを開く</a><button class="btn" data-act="cprep">レポートをコピー</button></div>`;
 }
 const count = t => { const n = Math.ceil(C.xLen(t) / 2); return `全角換算 ${n} / 140字${n > 140 ? '（長すぎます）' : ''}`; };
 const xUrl = t => 'https://x.com/intent/post?text=' + encodeURIComponent(t);
@@ -411,7 +432,7 @@ const acts = {
   review: d => review(d.date), rv: (d, b) => { V[d.n] = V[d.n] === d.v ? '' : d.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === V[d.n])); },
   rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast('保存しました'); } },
   summary: d => { dk = d.date; view() === 'day' ? render(true) : location.hash = 'day'; }, aigen,
-  cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
+  cpask: () => copy(askText(dk)), cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
   mkpass: () => { const b = crypto.getRandomValues(new Uint8Array(18)); $('#ap').value = btoa(String.fromCharCode(...b)).replace(/\+/g, 'A').replace(/\//g, 'B'); }, cppass: () => $('#ap').value && copy($('#ap').value),
   aisave: async (d, b) => {
     let u; try { u = new URL($('#au').value.trim()); } catch (e) {} const p = $('#ap').value.trim();
