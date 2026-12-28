@@ -132,11 +132,14 @@ function fireMonths(asset, monthly, target, rate) {
 function after(asset, monthly, rate, years) {
   let c = asset; for (let i = 0; i < years * 12; i++) c = c * (1 + rate / 12) + monthly; return Math.round(c);
 }
-const SETTINGS = ['aria_budget', 'aria_asset', 'aria_monthly', 'aria_fire_target', 'aria_age', 'aria_breakdown', 'aria_allocation', 'aria_checklist'];
+const SETTINGS = ['aria_budget', 'aria_asset', 'aria_monthly', 'aria_fire_target', 'aria_age', 'aria_breakdown', 'aria_allocation', 'aria_checklist', 'aria_voice', 'aria_tags', 'aria_post_len', 'aria_hide_amount'];
 const isSetting = k => SETTINGS.includes(k) || /^aria_check_20\d\d-\d\d_\w+$/.test(k);
 function cleanSetting(k, v) {
   if (typeof v !== 'string' || v.length > 20000 || !isSetting(k)) return null;
   if (/^aria_check_/.test(k)) return v === '1' ? '1' : '0';
+  if (k === 'aria_voice' || k === 'aria_tags') return str(v.replace(/[\r\n\t]+/g, ' ').trim(), k === 'aria_tags' ? 80 : 120);
+  if (k === 'aria_post_len') return v === '1' ? '1' : '4';
+  if (k === 'aria_hide_amount') return v === '1' ? '1' : '0';
   if (/breakdown|allocation|checklist/.test(k)) {
     try {
       const a = JSON.parse(v); if (!Array.isArray(a)) return null;

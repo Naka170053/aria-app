@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 const C = Core, $ = s => document.querySelector(s);
-const VERSION = '6.2.0';
+const VERSION = '6.3.0';
 const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -282,43 +282,94 @@ function facts(k) {
   const m = records(), r = m[k], D = budget(); if (!r) return null;
   const c = {}; r.items.forEach(i => { const b = plain(C.bigOf(i)); c[b] = (c[b] || 0) + i.amt; });
   const a = C.allowance(m, k, D), B = C.budOf(r, D);
-  return { r, B, net: C.netOf(r), a, sc: C.score(m, k, D), streak: C.streak(m, k, D), cats: Object.entries(c).sort((x, y) => y[1] - x[1]),
+  return { r, B, net: C.netOf(r), gross: C.netOf(r) + r.income, a, sc: C.score(m, k, D), streak: C.streak(m, k, D), cats: Object.entries(c).sort((x, y) => y[1] - x[1]),
     skipped: skips().filter(s => s.dateKey === k).reduce((s, x) => s + x.amt, 0),
     recent: Object.keys(m).filter(x => x < k && m[x].ai && m[x].ai.short).sort().slice(-3).map(x => String(m[x].ai.short)) };
 }
 const aiOf = r => r.ai && typeof r.ai === 'object' && r.ai.short ? { short: String(r.ai.short).slice(0, 80), long: String(r.ai.long || '').slice(0, 300), stale: r.ai.net !== C.netOf(r) } : null;
+const extraTags = () => (get('aria_tags') || '').trim();
+/* 1本目の投稿。長いときは省いてよい行から落とし、評点・支出・予算対比・タグは必ず残す */
 function postText(k, slot) {
-  const f = facts(k), d = f.B - f.net, ai = slot ? { short: slot } : aiOf(f.r), h = hide(), z = v => h ? '' : ' ' + yen(v);
-  const L = [`${md(k)}の家計 ${f.sc.total}点 #1日予算チャレンジ`, h ? (d >= 0 ? '1日の予算内で終了' : '1日の予算を超過') : `${yen(f.net)}／予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`];
-  if (ai) L.push(ai.short);
-  if (f.skipped) L.push(h ? '買わずに見送った買い物あり' : '買わずに見送り ' + yen(f.skipped));
-  if (f.cats.length) L.push('内訳 ' + f.cats.slice(0, 3).map(c => c[0] + z(c[1])).join('、'));
-  if (f.r.praise) L.push('よかったこと ' + f.r.praise);
-  while (C.xLen(L.join('\n')) > 280) L.pop(); return L.join('\n');
+  const f = facts(k), d = f.B - f.net, ai = slot ? { short: slot } : aiOf(f.r), h = hide(), D8 = C.parseYmd(k), t = extraTags();
+  const sub = {}; f.r.items.forEach(i => { const n = i.sub || plain(C.bigOf(i)); sub[n] = (sub[n] || 0) + i.amt; });
+  const top = Object.entries(sub).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + (h ? '' : yen(x[1]))).join(' ');
+  const L = [[1, `${D8.getFullYear()}/${D8.getMonth() + 1}/${D8.getDate()}(${'日月火水木金土'[D8.getDay()]}) #1日予算チャレンジ ${d >= 0 ? '達成🙋' : '未達成💦'}`], [1, `評点：${f.sc.total}点`]];
+  if (!h) L.push([1, `支出：${yen(f.gross)}${f.r.income ? `（臨時収入 ${yen(f.r.income)}）` : ''}`]);
+  if (top) L.push([3, '内訳：' + top]);
+  if (!h) L.push([1, `予算対比：${d >= 0 ? '+' + yen(d) : '△' + yen(-d)}`]);
+  if (f.skipped) L.push([4, h ? '買わずに見送りあり' : '見送り：' + yen(f.skipped)]);
+  if (ai) L.push([1, ai.short]);
+  if (f.r.praise) L.push([5, 'よかったこと：' + f.r.praise]);
+  if (t) L.push([2, t]);
+  const text = () => L.map(x => x[1]).join('\n');
+  for (let p = 5; p > 1 && C.xLen(text()) > 280; p--) { const q = L.findIndex(x => x[0] === p); if (q >= 0) L.splice(q, 1); }
+  return text();
 }
 function reportText(k, bare) {
   const f = facts(k), d = f.B - f.net, ai = bare ? null : aiOf(f.r);
   return [`${label(k)}の家計レポート`, `評点 ${f.sc.total}点（${f.sc.parts.map(p => `${p[0]}${p[1]}/${p[2]}`).join('、')}）`, `使ったお金 ${yen(f.net)}、予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`,
     f.cats.length ? '内訳 ' + f.cats.map(c => c[0] + yen(c[1])).join('、') : '', f.skipped ? `見送り ${yen(f.skipped)}` : '', f.a.tomorrow === null ? `今月の残り ${yen(f.a.monthLeft)}` : `翌日からの1日予算 ${yen(f.a.tomorrow)}`, f.r.praise ? 'よかったこと ' + f.r.praise : '', ai ? 'AIコメント ' + ai.long : ''].filter(Boolean).join('\n');
 }
-/* 自分のAIアプリに貼る依頼文。Ariaからは何も送らない。コメント45字分の余地を残して下書きを作る */
-const THEMES = ['先に貯蓄分を分けてから使う', '固定費の見直し', '生活費の備えを先に持つ', '投資の手数料を確かめる', '無理なく続く積立額にする', '買う前に少し待つ', '余ったお金の行き先を先に決める', '記録を次の行動に使う'];
+/* AIに渡す比較材料。計算はすべてここで済ませ、AIには計算させない。データが足りない比較は出さない */
+function deep(k) {
+  const m = records(), f = facts(k), D = budget(), dt = C.parseYmd(k), y = dt.getFullYear(), mo = dt.getMonth(), dd = dt.getDate(), L = [], gross = f.gross, sg = n => n >= 0 ? `${yen(n)}余り` : `${yen(-n)}超過`;
+  if (f.r.income) L.push(`臨時収入を除いた場合：支出${yen(gross)}、予算に対して${sg(f.B - gross)}`);
+  const w = []; for (let i = 0; i < 7; i++) { const x = C.addDays(k, -i); if (m[x]) w.push(m[x]); }
+  if (w.length >= 3) { const g = w.reduce((s, r) => s + r.items.reduce((a, i) => a + i.amt, 0), 0), inc = w.reduce((s, r) => s + r.income, 0), bb = w.reduce((s, r) => s + C.budOf(r, D), 0);
+    L.push(`直近7日のうち記録のある${w.length}日：支出計${yen(g)}、1日平均${yen(Math.round(g / w.length))}、予算内${w.filter(r => C.netOf(r) <= C.budOf(r, D)).length}日、合計では予算に対して${sg(bb - g + inc)}${inc ? `（臨時収入計${yen(inc)}を除くと${sg(bb - g)}）` : ''}`);
+    const hi = Math.max(...w.map(r => r.items.reduce((a, i) => a + i.amt, 0))); if (hi > 0 && g > 0 && w.length >= 4) L.push(`そのうち支出が最も多い1日：${yen(hi)}（期間の支出の${Math.round(hi / g * 100)}%）`); }
+  const s = C.month(m, y, mo, D, dd), pv = new Date(y, mo - 1, 1), p = C.month(m, pv.getFullYear(), pv.getMonth(), D, dd);
+  if (s.days >= 3) L.push(`今月の累計：記録${s.days}日、支出${yen(s.total)}、予算内${s.ok}日`);
+  const fc = C.forecast(m, k, D); if (fc) L.push(`今のペースの月末見込み：${yen(fc.amount)}（予算に対して${sg(fc.diff)}）`);
+  const c0 = Object.entries(f.r.items.reduce((o, i) => { const b = C.bigOf(i); o[b] = (o[b] || 0) + i.amt; return o; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  c0.forEach(([b, v]) => { const n = s.items.filter(x => C.bigOf(x.it) === b).length; if (n < 2) return; L.push(`${plain(b)}：今日は支出の${Math.round(v / gross * 100)}%。今月${n}件、計${yen(s.cats[b])}、1件平均${yen(Math.round(s.cats[b] / n))}${p.days >= 5 ? `、前月同時期は${yen(p.cats[b] || 0)}` : ''}`); });
+  const g1 = f.B - gross; if (g1) L.push(`仮に今日と同じ${g1 > 0 ? '余り' : '超過'}（臨時収入を除く${yen(Math.abs(g1))}）が毎日続くと：30日で${yen(Math.abs(g1) * 30)}、365日で${yen(Math.abs(g1) * 365)}`);
+  return L.map(x => '・' + x).join('\n');
+}
+const ANGLES = ['臨時収入がなくても達成だったか、実力の収支を分けて見る', '毎日の小さな差より、突出した1日が月の結果を決める', '支出を「回数」と「1回の単価」に分け、どちらを動かすか選ぶ', '必ず来る不定期の支出は、月割りで先に取っておく', '余りは行き先を決めないと消えるので、貯蓄や積立へ先に移す', '削る支出と、満足があり残す支出を分ける', '比べる相手は他人ではなく、先月や先週の自分', '予算超過は失敗ではなく、予算の見積もりを直す材料', '資産形成の元手は、利回りより先に毎月残る額で決まる', '生活費の水準が分かると、必要な備えの額も決められる'];
+const long = () => get('aria_post_len') !== '1';
 function askText(k) {
-  const pad = '字'.repeat(45), n = Math.floor(C.parseYmd(k).getTime() / 864e5);
-  return `次の家計データを読み、Xに投稿する文を完成させてください。
+  const v = (get('aria_voice') || '').trim(), n = Math.floor(C.parseYmd(k).getTime() / 864e5), a = [0, 3, 7].map(x => ANGLES[(n + x) % ANGLES.length]);
+  const rule = `・数字は「データ」にあるものだけを使う。自分で計算した数字、一般的な統計、利回り、制度の数字は書かない
+・データにない事情や気持ちを想像で書かない。比較データがない項目には触れない
+・個別の銘柄や商品名、売買の勧め、利益の約束、著名人の言葉、研究の引用、行動経済学の用語を入れない
+・「大切です」「意識しましょう」で終わる一般論、説教、大げさな褒め言葉を避ける${v ? `\n・書き手の立場と口調：${v}` : ''}`;
+  const data = `データ（Ariaが計算済み）
+${reportText(k, true)}
+${deep(k)}`;
+  if (!long()) { const pad = '字'.repeat(45); return `次の家計データを読み、Xに投稿する文を完成させてください。
 
 条件
-・下書きの【コメント】を、資産形成に役立つ一文（45字以内）に置き換える。ほかの行は変えない
-・データにある事実だけに触れ、明日できる行動を1つ示す。今日の切り口は「${THEMES[n % THEMES.length]}」
-・コメントに数字、個別の銘柄や商品名、利益の約束、著名人の言葉、研究や統計の引用を入れない
-・説教、大げさな褒め言葉、絵文字を避ける
+・下書きの【コメント】を、資産形成に役立つ気づきの一文（45字以内）に置き換える。ほかの行は変えない
+${rule}
 ・完成した投稿文だけをコードブロックに入れて返す
 
 下書き
 ${postText(k, pad).replace(pad, '【コメント】')}
 
-家計データ（投稿には使わず、判断の材料にする）
-${reportText(k, true)}`;
+${data}`; }
+  return `私の1日の家計データから、Xの連投（4本）を作ってください。読んだ人が自分の家計にも使える気づきを持ち帰れる内容にします。
+
+構成
+1本目：下の「1本目」を一字も変えずに使う
+2本目：【今日の数字の読み方】表面の達成・未達成だけでは見えないことを、データの比較から1つ示す。根拠の数字を必ず入れる
+3本目：【気づき】2本目の事実から言える、ほかの人の家計にも当てはまる考え方を書く。「なぜそうなるのか」まで説明する
+4本目：【次の一手】明日やることを1つ、いつ・何を・どうするかまで具体的に書く。最後に読者への短い問いかけを添える
+
+気づきの切り口（データに最も合うものを1つ選ぶ。どれも合わなければ別の切り口でよい）
+${a.map(x => '・' + x).join('\n')}
+
+条件
+・2〜4本目は各100〜130字。140字を超えない。冒頭に「2/4」のように番号を付け、【】の見出しは書かない
+・2本目から4本目まで話を1つに絞り、つながりを持たせる
+${rule}${hide() ? '\n・金額は書かず、割合・日数・件数で表す' : ''}
+・2〜4本目にハッシュタグと絵文字を付けない
+・4本をそれぞれ別のコードブロックに入れ、ほかの説明は書かない
+
+1本目
+${postText(k)}
+
+${data}`;
 }
 function day() {
   dk = dk || today(); const f = facts(dk);
@@ -333,8 +384,10 @@ function day() {
   <button class="btn gap" data-act="review" data-date="${dk}">${f.r.praise ? 'ふりかえりを編集する' : '今日よかったことを書く（+5点）'}</button>
   ${on || ai ? `<h2>AIコメント</h2>${ai ? `<p>${esc(ai.long)}</p>${ai.stale ? '<p class="sub over">記録を変更する前のコメントです。</p>' : ''}` : '<p class="sub">この日の金額・カテゴリ・評点と、直近3回のコメントを送ります。メモ・気分・ストレス・よかったことは送りません。</p>'}
   ${on ? `<button class="btn ${ai ? '' : 'main'} gap" id="aib" data-act="aigen">${ai ? '作り直す' : 'AIコメントを作る'}</button>` : ''}<p class="sub over" id="aie" role="alert"></p>` : ''}
-  <h2>AIのコメントを付けて投稿</h2><p class="sub">依頼文をコピーし、ClaudeなどのAIに貼ると、コメント入りの投稿文が返ります。貼った内容はそのAIに送られます。</p>
+  <h2>AIのコメントを付けて投稿</h2><p class="sub">依頼文をコピーし、ClaudeなどのAIに貼ると、投稿文が返ります。貼った内容はそのAIに送られます。</p>
+  <div class="seg wide" role="group" aria-label="投稿の長さ"><button data-act="plen" data-v="4" aria-pressed="${long()}">4本の連投</button><button data-act="plen" data-v="1" aria-pressed="${!long()}">1本だけ</button></div>
   <button class="btn main gap" data-act="cpask">AIへの依頼文をコピーする</button><a class="btn gap" target="_blank" rel="noopener" href="https://claude.ai/new">Claudeを開く</a>
+  <details><summary>投稿の設定</summary><label class="stack"><b>書き手の立場と口調</b><input id="pv" data-set="aria_voice" maxlength="120" value="${esc(get('aria_voice') || '')}" placeholder="例：会社員。淡々とした常体で"></label><label class="stack"><b>追加のハッシュタグ</b><input id="pt" data-set="aria_tags" maxlength="80" value="${esc(get('aria_tags') || '')}" placeholder="例：#資産形成 #FIRE"></label></details>
   <h2>${ai ? 'Xに投稿する文' : 'コメントなしで投稿'}</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
   <label class="tick"><input type="checkbox" id="ha" ${hide() ? 'checked' : ''}>金額を載せない</label>
   <button class="btn gap" data-act="cptw">投稿文をコピーする</button><div class="two gap"><a class="btn" id="twx" target="_blank" rel="noopener" href="${xUrl(t)}">Xを開く</a><button class="btn" data-act="cprep">レポートをコピー</button></div>`;
@@ -432,7 +485,7 @@ const acts = {
   review: d => review(d.date), rv: (d, b) => { V[d.n] = V[d.n] === d.v ? '' : d.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === V[d.n])); },
   rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast('保存しました'); } },
   summary: d => { dk = d.date; view() === 'day' ? render(true) : location.hash = 'day'; }, aigen,
-  cpask: () => copy(askText(dk)), cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
+  cpask: () => copy(askText(dk)), plen: d => { change({ aria_post_len: d.v }, null); render(); }, cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
   mkpass: () => { const b = crypto.getRandomValues(new Uint8Array(18)); $('#ap').value = btoa(String.fromCharCode(...b)).replace(/\+/g, 'A').replace(/\//g, 'B'); }, cppass: () => $('#ap').value && copy($('#ap').value),
   aisave: async (d, b) => {
     let u; try { u = new URL($('#au').value.trim()); } catch (e) {} const p = $('#ap').value.trim();
@@ -473,7 +526,9 @@ document.addEventListener('change', e => {
   else if (t.id === 'ha') { change({ aria_hide_amount: t.checked ? '1' : '0' }, null); render(); }
   else if (t.id === 'ed') { if (C.parseYmd(t.value) && t.value <= today()) E.date = t.value; else t.value = E.date; paint(); }
   else if (t.dataset.set) {
-    const k = t.dataset.set, s = raw(t.value), v = s === '' ? null : C.cleanSetting(k, s);
+    const k = t.dataset.set;
+    if (k === 'aria_voice' || k === 'aria_tags') { const v = C.cleanSetting(k, t.value); change({ [k]: v }, '保存しました', false); if ($('#tw')) { $('#tw').value = postText(dk); $('#tw').dispatchEvent(new Event('input', { bubbles: true })); } return; }
+    const s = raw(t.value), v = s === '' ? null : C.cleanSetting(k, s);
     if (v === null) { toast(k === 'aria_budget' ? '1円以上の数字を入力してください' : '0以上の数字を入力してください'); return render(); }
     const x = k === 'aria_budget' ? String(Math.max(1, Math.round(+v))) : v, ch = { [k]: x };
     /* 予算を持たない旧記録には、変更前の予算を書き込んで判定を固定する */

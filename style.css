@@ -103,3 +103,5 @@ pre{white-space:pre-wrap;background:var(--fill);border-radius:12px;padding:12px;
 .parts>div{display:grid;grid-template-columns:7em 1fr 3.4em;gap:10px;align-items:center;font-size:14px}.parts>div>b{text-align:right}.parts small{font-weight:400}
 textarea{width:100%;font:inherit;color:inherit;background:var(--fill);border:1px solid var(--line);border-radius:12px;padding:12px;resize:vertical}
 .tick{display:flex;align-items:center;gap:10px;min-height:44px}.tick input{width:22px!important;min-height:22px!important;accent-color:var(--berry)}
+.seg.wide{margin-top:12px}.seg.wide button{flex:1;min-height:44px}
+.stack{display:block}
