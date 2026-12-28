@@ -105,6 +105,18 @@ function month(map, y, m, D, upto = 31) {
   o.net = o.total - o.income;
   return o;
 }
+/* 余剰：臨時収入を除いた、予算と支出の差の累計。未入力の日は数えない */
+function surplus(map, y, m, D, upto = 31) {
+  const o = { amount: 0, days: 0, income: 0 };
+  for (let i = 1; i <= Math.min(upto, dim(y, m)); i++) { const r = map[y + '-' + p2(m + 1) + '-' + p2(i)]; if (r) { o.days++; o.income += r.income; o.amount += budOf(r, D) - netOf(r) - r.income; } }
+  return o;
+}
+const DESTS = ['赤字の圧縮', '備え', '積立'];
+/* 月末の精算 {"2026-12":{amt,dest}} */
+function cleanMoves(j) {
+  const o = {}; if (j && typeof j === 'object' && !Array.isArray(j)) for (const k in j) if (/^20\d\d-(0[1-9]|1[0-2])$/.test(k) && j[k] && int(j[k].amt) > 0) o[k] = { amt: int(j[k].amt), dest: DESTS.includes(j[k].dest) ? j[k].dest : DESTS[0] };
+  return o;
+}
 /* 月末の着地見込み。記録が5日未満なら出さない */
 function forecast(map, today, D) {
   const t = parseYmd(today), s = month(map, t.getFullYear(), t.getMonth(), D, t.getDate());
@@ -132,12 +144,13 @@ function fireMonths(asset, monthly, target, rate) {
 function after(asset, monthly, rate, years) {
   let c = asset; for (let i = 0; i < years * 12; i++) c = c * (1 + rate / 12) + monthly; return Math.round(c);
 }
-const SETTINGS = ['aria_budget', 'aria_asset', 'aria_monthly', 'aria_fire_target', 'aria_age', 'aria_breakdown', 'aria_allocation', 'aria_checklist', 'aria_voice', 'aria_tags', 'aria_post_len', 'aria_hide_amount'];
+const SETTINGS = ['aria_budget', 'aria_asset', 'aria_monthly', 'aria_fire_target', 'aria_age', 'aria_breakdown', 'aria_allocation', 'aria_checklist', 'aria_voice', 'aria_tags', 'aria_post_len', 'aria_hide_amount', 'aria_moves'];
 const isSetting = k => SETTINGS.includes(k) || /^aria_check_20\d\d-\d\d_\w+$/.test(k);
 function cleanSetting(k, v) {
   if (typeof v !== 'string' || v.length > 20000 || !isSetting(k)) return null;
   if (/^aria_check_/.test(k)) return v === '1' ? '1' : '0';
   if (k === 'aria_voice' || k === 'aria_tags') return str(v.replace(/[\r\n\t]+/g, ' ').trim(), k === 'aria_tags' ? 80 : 120);
+  if (k === 'aria_moves') { try { return JSON.stringify(cleanMoves(JSON.parse(v))); } catch (e) { return null; } }
   if (k === 'aria_post_len') return v === '1' || v === 'w' ? v : '2';
   if (k === 'aria_hide_amount') return v === '1' ? '1' : '0';
   if (/breakdown|allocation|checklist/.test(k)) {
@@ -174,6 +187,6 @@ function toCsv(map) {
 }
 /* Xの文字数。全角は2、半角は1で、上限280 */
 const xLen = s => [...s].reduce((n, c) => { const p = c.codePointAt(0); return n + (p <= 0x10FF || (p >= 0x2000 && p <= 0x200D) || (p >= 0x2010 && p <= 0x201F) || (p >= 0x2032 && p <= 0x2037) ? 1 : 2); }, 0);
-const api = { CATEGORIES, OTHER, MAX, ymd, parseYmd, dim, addDays, int, bigOf, normalize, recalc, netOf, budOf, allowance, streak, month, forecast, score, fireMonths, after, SETTINGS, isSetting, cleanSetting, cleanSkip, parseBackup, toCsv, xLen, p2 };
+const api = { CATEGORIES, OTHER, MAX, ymd, parseYmd, dim, addDays, int, bigOf, normalize, recalc, netOf, budOf, allowance, streak, month, forecast, surplus, DESTS, cleanMoves, score, fireMonths, after, SETTINGS, isSetting, cleanSetting, cleanSkip, parseBackup, toCsv, xLen, p2 };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

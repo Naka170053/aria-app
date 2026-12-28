@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 const C = Core, $ = s => document.querySelector(s);
-const VERSION = '6.5.0';
+const VERSION = '6.6.0';
 const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,7 +155,18 @@ function report() {
       return `<div class="cat"><div><span>${esc(k)}</span><b>${yen(v)}</b></div><div class="bar"><span data-w="${v / cs[0][1] * 100}"></span></div><small>${Math.round(v / s.total * 100)}%${p.days ? `、前月${now ? '同時期' : ''}比 ${df > 0 ? '+' : ''}${yen(df)}` : ''}</small></div>`; }).join('');
     h += `<h2>大きかった支出</h2><ul class="rows">${s.items.sort((a, b) => b.it.amt - a.it.amt).slice(0, 3).map(x => itemRow(x.date, x.idx, x.it, true)).join('')}</ul>`;
   }
-  return h + year(m, D);
+  return h + settle(m, D, upto) + year(m, D);
+}
+const moves = () => { try { return C.cleanMoves(JSON.parse(get('aria_moves') || '{}')); } catch (e) { return {}; } };
+let dest = null;
+/* 月末の精算。余剰を実際に移した額を残す。投稿や依頼文には出さない */
+function settle(m, D, upto) {
+  const key = ym[0] + '-' + C.p2(ym[1] + 1), sp = C.surplus(m, ym[0], ym[1], D, upto), mv = moves(), cur = mv[key], miss = Math.min(upto, C.dim(...ym)) - sp.days, last = Object.keys(mv).sort().pop(), ds = dest || (cur ? cur.dest : last ? mv[last].dest : C.DESTS[0]);
+  const yr = Object.keys(mv).filter(k => k.startsWith(ym[0] + '-')), sum = yr.reduce((a, k) => a + mv[k].amt, 0);
+  return `<h2>資産形成に回す</h2><p class="big2 ${sp.amount < 0 ? 'over' : ''}">${yen(sp.amount)}</p><p class="sub">${ym[1] + 1}月の余剰です。臨時収入${sp.income ? yen(sp.income) : ''}は含みません。${miss ? `未入力の${miss}日も含みません。` : ''}</p>
+  ${sp.amount > 0 || cur ? `<p class="gap">行き先</p><div class="seg wide" role="group" aria-label="余剰の行き先">${C.DESTS.map(x => `<button data-act="dest" data-v="${x}" aria-pressed="${x === ds}">${x}</button>`).join('')}</div>
+  <label class="stack gap"><b>実際に移した額（円）</b><input id="mv" inputmode="numeric" value="${cur ? cur.amt : ''}" placeholder="${sp.amount > 0 ? sp.amount.toLocaleString() : '0'}"></label><button class="btn main gap" data-act="mvsave" data-k="${key}" data-d="${ds}">移した額を記録する</button>` : '<p class="gap">今月は移せる余剰がありません。積立は増やさず、超過を取り返すのが先です。</p>'}
+  ${sum ? `<p class="gap">${ym[0]}年に移した額 <b>${yen(sum)}</b></p><p class="sub">${C.DESTS.map(x => [x, yr.filter(k => mv[k].dest === x).reduce((a, k) => a + mv[k].amt, 0)]).filter(x => x[1]).map(x => x[0] + yen(x[1])).join('、')}</p>` : ''}`;
 }
 function year(m, D) {
   const a = []; for (let i = 11; i >= 0; i--) { const d = new Date(ym[0], ym[1] - i, 1); a.push([d.getMonth() + 1, C.month(m, d.getFullYear(), d.getMonth(), D)]); }
@@ -196,6 +207,7 @@ function help() {
   return `<a href="#more">‹ 設定</a><h1 class="gap">使い方とプライバシー</h1>
   ${q('買う前に確かめる', '＋を押して金額を入れると、買ったあとの今日の残りと、明日からの1日予算が出ます。買うなら「記録する」、やめるなら「見送る」を押します。')}
   ${q('今日の金額の決まり方', '1日の予算に、これまでの余りや使いすぎを、今日を含む残りの日数で割って足し引きします。未入力の日は予算どおり使ったとみなします。月が変わると計算は最初からになります。')}
+  ${q('余剰と資産形成', '余剰は、臨時収入を除いた予算と支出の差を、月ごとに合計したものです。レポートの「資産形成に回す」で、行き先と実際に移した額を記録できます。移した額と行き先は、投稿文やAIへの依頼文に入りません。')}
   ${q('データの保存先', '記録はこの端末のブラウザの中だけに保存されます。通常の利用で、Ariaが記録を外部へ送ることはありません。広告や行動分析の仕組みも入れていません。例外は、本人がAIコメントの接続を設定してボタンを押したときだけです。ページの配信元には、通常のアクセス記録が残ることがあります。')}
   ${q('機種変更と故障への備え', 'ブラウザのデータを消すと記録も消えます。設定の「バックアップを保存する」で定期的に保存し、新しい端末で「復元する」を選んでください。バックアップは暗号化されません。保管場所に注意してください。')}
   ${q('ホーム画面に追加する', 'iPhoneはSafariの共有ボタンから、AndroidはChromeのメニューから「ホーム画面に追加」を選びます。iPhoneでは、追加前のSafariと記録が分かれることがあります。先にバックアップを保存してください。')}
@@ -282,7 +294,8 @@ function facts(k) {
   const m = records(), r = m[k], D = budget(); if (!r) return null;
   const c = {}; r.items.forEach(i => { const b = plain(C.bigOf(i)); c[b] = (c[b] || 0) + i.amt; });
   const a = C.allowance(m, k, D), B = C.budOf(r, D);
-  return { r, B, net: C.netOf(r), gross: C.netOf(r) + r.income, a, sc: C.score(m, k, D), streak: C.streak(m, k, D), cats: Object.entries(c).sort((x, y) => y[1] - x[1]),
+  const dt = C.parseYmd(k), sp = C.surplus(m, dt.getFullYear(), dt.getMonth(), D, dt.getDate());
+  return { r, B, sp: sp.days >= 3 ? sp : null, net: C.netOf(r), gross: C.netOf(r) + r.income, a, sc: C.score(m, k, D), streak: C.streak(m, k, D), cats: Object.entries(c).sort((x, y) => y[1] - x[1]),
     skipped: skips().filter(s => s.dateKey === k).reduce((s, x) => s + x.amt, 0),
     recent: Object.keys(m).filter(x => x < k && m[x].ai && m[x].ai.short).sort().slice(-3).map(x => String(m[x].ai.short)) };
 }
@@ -295,6 +308,8 @@ function verdict(k) {
   if (grave(f.r)) return over > 0 ? '必要な支出です。残りの日の予算で調整しましょう。' : '予算内です。今日はそれで十分です。';
   if (over > 0) { const a = [`支出は予算の${pct}%です。予算という言葉の意味を確認してください。`, f.a.tomorrow > 0 && !h ? `明日から1日${yen(f.a.tomorrow)}です。今日の分は、未来のあなたが払います。` : '今日の分は、残りの日のあなたが払います。'];
     if (top) a.push(f.net - top[1] <= f.B ? `「${top[0]}」がなければ予算内でした。見直しが最も効果的です。` : `「${top[0]}」がなくても予算超過でした。犯人は一人ではありません。`); return pick(a); }
+  if (f.sp && f.sp.amount < 0 && f.gross <= f.B) return pick(['今日は予算内。でも今月はマイナスです。資産形成を語るのは早いです。', '1日勝っただけです。積立を増やす話は、取り返してからです。']);
+  if (f.sp && f.sp.amount > 0 && f.gross <= f.B && n % 2) return pick(['余剰は、口座を移すまで資産ではありません。まだただの残金です。', '余剰が出ています。使い道を考える前に、移す日を決めてください。']);
   if (f.gross === 0) return pick(['支出ゼロです。記録忘れでないことを祈ります。', '支出ゼロです。明日の反動に備えます。']);
   if (f.r.income) return f.gross > f.B ? `臨時収入がなければ${h ? '' : yen(f.gross - f.B) + 'の'}超過です。達成と呼ぶのは早いです。` : pick(['臨時収入を除いても予算内でした。では、入った分の行き先は？', '臨時収入は実力に含めません。それでも予算内なので、認めます。']);
   if (-over < f.B * .1) return `残り${h ? 'わずか' : yen(-over)}。達成ですが、余裕とは言いません。`;
@@ -303,13 +318,18 @@ function verdict(k) {
 /* 1本目＝Ariaの査定書。初めて見た人にも何の話か分かるよう、見出しで状況を説明する。長いときは一言→内訳の順に縮める */
 const tagLine = () => ['#1日予算チャレンジ', extraTags()].filter(Boolean).join(' ');
 function postText(k, note) {
-  const f = facts(k), h = hide(), ai = aiOf(f.r), d = f.B - f.net, one = mode() === '1' && !note, sub = {};
+  const f = facts(k), h = hide(), ai = aiOf(f.r), d = f.B - f.net, tags = tagLine().split(/\s+/), one = mode() === '1' && !note, sub = {};
   f.r.items.forEach(i => { const n = i.sub || plain(C.bigOf(i)); sub[n] = (sub[n] || 0) + i.amt; });
   const top = Object.entries(sub).sort((a, b) => b[1] - a[1]).map(x => x[0] + (h ? '' : yen(x[1])));
   const res = h ? `支出は予算の${Math.round(f.gross / f.B * 100)}%` : `支出${yen(f.gross)}`, inc = f.r.income ? (h ? '（臨時収入あり）' : `（臨時収入${yen(f.r.income)}）`) : '';
-  const mk = (a, w) => `【${h ? '1日予算' : `1日${yen(f.B)}`}生活の査定書】${md(k)}\n担当：家計アドバイザーAria\n\n評点：${f.sc.total}点\n結果：${res}${inc}、${d >= 0 ? '予算内' : h ? '予算超過' : yen(-d) + '超過'}\n${a ? `内訳：${top.slice(0, a).join(' ')}${top.length > a ? ' ほか' : ''}\n` : ''}\n所見：${note || (ai ? ai.short : verdict(k))}\n${w ? `本人の反論：${w}\n` : ''}\n${tagLine()}`;
+  let sl = f.sp ? `今月の余剰：${h ? (f.sp.amount >= 0 ? 'プラス' : 'マイナス') : (f.sp.amount > 0 ? '+' : '') + yen(f.sp.amount)}${f.sp.income ? '（臨時収入を除く）' : ''}\n` : '';
+  const mk = (a, w) => `【${h ? '1日予算' : `1日${yen(f.B)}`}生活の査定書】${md(k)}\n担当：家計アドバイザーAria\n\n評点：${f.sc.total}点\n結果：${res}${inc}、${d >= 0 ? '予算内' : h ? '予算超過' : yen(-d) + '超過'}\n${a ? `内訳：${top.slice(0, a).join(' ')}${top.length > a ? ' ほか' : ''}\n` : ''}${sl}\n所見：${note || (ai ? ai.short : verdict(k))}\n${w ? `本人の反論：${w}\n` : ''}\n${tags.join(' ')}`;
   let w = one ? (f.r.praise || '').trim() : '', a = Math.min(3, top.length), x = mk(a, w);
   while (C.xLen(x) > 280 && w.length > 24) { w = w.replace(/…$/, '').slice(0, -4) + '…'; x = mk(a, w); }
+  if (C.xLen(x) > 280 && a > 2) x = mk(a = 2, w);
+  while (C.xLen(x) > 280 && tags.length > 1) { tags.pop(); x = mk(a, w); }
+  while (C.xLen(x) > 280 && a > 1) x = mk(--a, w);
+  if (C.xLen(x) > 280) { sl = sl.replace('（臨時収入を除く）', ''); x = mk(a, w); }
   while (C.xLen(x) > 280 && a) x = mk(--a, w);
   while (C.xLen(x) > 280 && w) { w = w.replace(/…$/, '').slice(0, -4); w = w ? w + '…' : ''; x = mk(a, w); }
   return x;
@@ -334,6 +354,7 @@ function deep(k) {
     L.push(`直近7日のうち記録のある${w.length}日：支出計${yen(g)}、1日平均${yen(Math.round(g / w.length))}、予算内${w.filter(r => C.netOf(r) <= C.budOf(r, D)).length}日、合計では予算に対して${sg(bb - g + inc)}${inc ? `（臨時収入計${yen(inc)}を除くと${sg(bb - g)}）` : ''}`);
     const hi = Math.max(...w.map(r => r.items.reduce((a, i) => a + i.amt, 0))); if (hi > 0 && g > 0 && w.length >= 4) L.push(`そのうち支出が最も多い1日：${yen(hi)}（期間の支出の${Math.round(hi / g * 100)}%）`); }
   const s = C.month(m, y, mo, D, dd), pv = new Date(y, mo - 1, 1), p = C.month(m, pv.getFullYear(), pv.getMonth(), D, dd);
+  if (f.sp) L.push(`今月の余剰（臨時収入を除いた予算との差の累計）：${yen(f.sp.amount)}`);
   if (s.days >= 3) L.push(`今月の累計：記録${s.days}日、支出${yen(s.total)}、予算内${s.ok}日`);
   const fc = C.forecast(m, k, D); if (fc) L.push(`今のペースの月末見込み：${yen(fc.amount)}（予算に対して${sg(fc.diff)}）`);
   const c0 = Object.entries(f.r.items.reduce((o, i) => { const b = C.bigOf(i); o[b] = (o[b] || 0) + i.amt; return o; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -355,7 +376,7 @@ function weekText(k) {
 支出計：${yen(g)}（予算計${yen(B)}に対して${sg(B - g + inc)}${inc ? `、臨時収入${yen(inc)}を除くと${sg(B - g)}` : ''}）
 支出が最も多い日：${label(hi.x)} ${yen(hi.g)}${g ? `、期間の支出の${Math.round(hi.g / g * 100)}%` : ''}
 カテゴリ：${Object.entries(cat).sort((a, b) => b[1][0] - a[1][0]).slice(0, 5).map(([n, v]) => `${n}${yen(v[0])}（${v[1]}件）`).join('、') || 'なし'}
-日ごと：
+${(sp => sp ? `今月の余剰（臨時収入を除いた予算との差の累計）：${yen(sp.amount)}\n` : '')(facts(d[d.length - 1].x).sp)}日ごと：
 ${d.map(x => `・${label(x.x)} ${x.win ? '勝ち' : '負け'} 支出${yen(x.g)}${x.r.income ? ` 臨時収入${yen(x.r.income)}` : ''} ${x.sc}点${x.top ? ' 最大は' + x.top[0] : ''}${x.r.praise ? ' 一言「' + x.r.praise + '」' : ''}`).join('\n')}`;
 }
 function askText(k) {
@@ -367,6 +388,7 @@ function askText(k) {
 ・面白さは「正しいが空気を読まないAria」と「人間くさい私」のずれから出す。人や家族そのものを笑わない
 ・起きたことを作らない。出来事や気持ちは「本人の一言」と支出の内訳から言える範囲だけにする。買った物や行事を推測で書かない
 ・数字は「データ」にあるものだけを使い、自分で計算しない。一般的な統計、利回り、制度の話も書かない
+・資産形成の視点を1つ入れる。余剰は移して初めて資産になる、赤字の月は積立を増やせない、など。投資額、総資産、家計の赤字額には触れない
 ・説教、格言、「大切です」「意識しましょう」、大げさな褒め言葉、絵文字を使わない
 ・個別の銘柄や商品名、売買の勧め、利益の約束、著名人の言葉、行動経済学の用語を入れない
 ・1文を短くし、2〜3行ごとに空行を入れる${gr ? '\n・医療または冠婚葬祭の支出がある。その支出は冗談にせず、淡々と触れるか触れない' : ''}${hide() ? '\n・金額は書かず、割合・勝敗・件数で表す' : ''}
@@ -425,7 +447,7 @@ function day() {
   <div class="parts">${f.sc.parts.map(p => `<div><span>${p[0]}</span><div class="bar"><span data-w="${p[1] / p[2] * 100}"></span></div><b>${p[1]}<small>/${p[2]}</small></b></div>`).join('')}</div>
   <h2>${d >= 0 ? `予算より${yen(d)}少なく終えました` : `予算を${yen(-d)}超えました`}</h2>
   <ul class="rows"><li class="row"><span>使ったお金</span><b>${yen(f.net)} / ${yen(f.B)}</b></li>${f.cats.map(c => `<li class="row"><span>${esc(c[0])}</span><b>${yen(c[1])}</b></li>`).join('')}${f.skipped ? `<li class="row"><span>買わずに見送り</span><b>${yen(f.skipped)}</b></li>` : ''}
-  <li class="row"><span>${f.a.tomorrow === null ? '今月の残り' : '翌日からの1日予算'}</span><b>${yen(f.a.tomorrow === null ? f.a.monthLeft : f.a.tomorrow)}</b></li></ul>
+  <li class="row"><span>${f.a.tomorrow === null ? '今月の残り' : '翌日からの1日予算'}</span><b>${yen(f.a.tomorrow === null ? f.a.monthLeft : f.a.tomorrow)}</b></li>${f.sp ? `<li class="row"><span>今月の余剰<small>臨時収入と未入力の日を除く</small></span><b class="${f.sp.amount < 0 ? 'over' : ''}">${yen(f.sp.amount)}</b></li>` : ''}</ul>
   <h2>Ariaの査定</h2><p class="say">${esc(ai ? ai.short : verdict(dk))}</p>
   <label class="stack"><b>あなたの一言（言い訳・本音・ツッコミ）</b><input id="one" maxlength="100" value="${esc(f.r.praise || '')}" placeholder="例：これは必要経費"></label><p class="sub">投稿の面白さはここで決まります。書くと評点に5点入ります。</p><button class="link" data-act="review" data-date="${dk}">気分とストレスも記録する</button>
   ${on || ai ? `<h2>AIコメント</h2>${ai ? `<p>${esc(ai.long)}</p>${ai.stale ? '<p class="sub over">記録を変更する前のコメントです。</p>' : ''}` : '<p class="sub">この日の金額・カテゴリ・評点と、直近3回のコメントを送ります。メモ・気分・ストレス・よかったことは送りません。</p>'}
@@ -527,11 +549,13 @@ const acts = {
   zero: d => { if (!records()[d.date] && get('aria_' + d.date) === null) change({ ['aria_' + d.date]: pack(blank(d.date)) }, `${md(d.date)}を¥0で記録しました`); render(); },
   day: d => { const x = C.parseYmd(d.date); sel = d.date; ym = [x.getFullYear(), x.getMonth()]; location.hash = 'log'; },
   pick: d => { sel = d.date; $('#logbody').innerHTML = logBody(); },
-  mon: d => { const x = new Date(ym[0], ym[1] + +d.n, 1); ym = [x.getFullYear(), x.getMonth()]; render(); },
+  mon: d => { dest = null; const x = new Date(ym[0], ym[1] + +d.n, 1); ym = [x.getFullYear(), x.getMonth()]; render(); },
   delday: d => { change({ ['aria_' + d.date]: null }, `${md(d.date)}の記録を削除しました`); render(); },
   review: d => review(d.date), rv: (d, b) => { V[d.n] = V[d.n] === d.v ? '' : d.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === V[d.n])); },
   rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast('保存しました'); } },
   summary: d => { dk = d.date; view() === 'day' ? render(true) : location.hash = 'day'; }, aigen,
+  dest: d => { dest = d.v; const v = $('#mv').value; render(); $('#mv').value = v; },
+  mvsave: d => { const n = C.int(raw($('#mv').value)), a = moves(); if (n > 0) a[d.k] = { amt: n, dest: d.d }; else delete a[d.k]; dest = null; if (change({ aria_moves: JSON.stringify(a) }, n > 0 ? yen(n) + 'を記録しました' : '記録を取り消しました')) render(); },
   cpask: () => copy(askText(dk)), cptw2: () => copy($('#tw2').value), plen: d => { change({ aria_post_len: d.v }, null); render(); }, cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
   mkpass: () => { const b = crypto.getRandomValues(new Uint8Array(18)); $('#ap').value = btoa(String.fromCharCode(...b)).replace(/\+/g, 'A').replace(/\//g, 'B'); }, cppass: () => $('#ap').value && copy($('#ap').value),
   aisave: async (d, b) => {
