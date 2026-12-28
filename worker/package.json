@@ -1,0 +1,13 @@
+{
+  "name": "aria-comment",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": {
+    "bindings": {
+      "ANTHROPIC_API_KEY": { "description": "Claude Consoleで発行したAPIキー" },
+      "ARIA_PASS": { "description": "Ariaの接続画面で作った合言葉（20文字以上）" }
+    }
+  }
+}

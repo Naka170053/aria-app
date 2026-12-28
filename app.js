@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 const C = Core, $ = s => document.querySelector(s);
-const VERSION = '6.0.0';
+const VERSION = '6.1.0';
 const FEEDBACK_URL = ''; // Googleフォーム等のURLを入れると、設定画面に「感想を送る」が出る
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +41,7 @@ function change(changes, msg, undo = true) {
 }
 function restore(b) { for (const k in b) try { b[k] === null ? localStorage.removeItem(k) : localStorage.setItem(k, b[k]); } catch (e) {} }
 function pack(r) {
-  C.recalc(r, budget()); r.score = C.calcScore(r);
+  C.recalc(r, budget()); r.score = C.score(Object.assign(records(), { [r.dateKey]: r }), r.dateKey, budget()).total;
   r.dateLabel = r.dateLabel || C.parseYmd(r.dateKey).toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
   r.savedAt = new Date().toISOString();
   return JSON.stringify(r);
@@ -50,7 +50,7 @@ const blank = k => ({ dateKey: k, items: [], income: 0, budget: budget(), mood: 
 
 /* ---- 画面 ---- */
 let ym = null, sel = null, q = '';
-const pages = { home, log, report, more, invest, help };
+const pages = { home, log, report, more, invest, help, day, ai };
 const view = () => { const h = location.hash.slice(1); return pages[h] ? h : 'home'; };
 function render(top) {
   const v = view(), fresh = get('aria_budget') === null && !keys().some(k => REC.test(k));
@@ -59,7 +59,7 @@ function render(top) {
   document.querySelectorAll('[data-w]').forEach(e => { e.style.width = e.dataset.w + '%'; });
   document.querySelectorAll('[data-h]').forEach(e => { e.style.height = e.dataset.h + '%'; });
   document.querySelectorAll('nav a').forEach(a => {
-    const on = a.hash === '#' + (v === 'invest' || v === 'help' ? 'more' : v);
+    const on = a.hash === '#' + (v === 'invest' || v === 'help' || v === 'ai' ? 'more' : v === 'day' ? 'log' : v);
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   if (top) scrollTo(0, 0);
 }
@@ -103,7 +103,7 @@ function home() {
   ${bk ? `<div class="note"><b>${bk}</b><p class="sub">端末の故障や、ブラウザのデータ削除で記録は消えます。</p><button class="btn gap" data-act="backup">バックアップを保存する</button></div>` : ''}
   <h2>今日の記録</h2><ul class="rows">${dayRows(t, r)}</ul>
   ${r && (r.items.length || r.income) ? '' : r ? '<p class="empty">今日は¥0で記録しました。</p>' : `<p class="empty">買う前に＋で金額を入れると、明日からの予算がどう変わるか確かめられます。</p><button class="btn" data-act="zero" data-date="${t}">今日は使っていない</button>`}
-  ${r ? `<button class="btn gap" data-act="review" data-date="${t}">${r.praise || r.mood ? 'ふりかえりを見る' : '今日をふりかえる'}</button>` : ''}`;
+  ${r ? `<button class="btn gap" data-act="summary" data-date="${t}">今日の評点とレポートを見る</button>` : ''}`;
 }
 function backupDue(m) {
   const n = Object.keys(m).length; if (n < 7) return '';
@@ -133,7 +133,7 @@ function logBody() {
   const r = m[sel];
   return monNav() + `<div class="cal">${g}</div><h2>${label(sel)} ${r ? yen(C.netOf(r)) + ' / 予算' + yen(C.budOf(r, D)) : ''}</h2>
   <ul class="rows">${dayRows(sel, r)}</ul>${r ? '' : '<p class="empty">この日は未入力です。</p>'}
-  <div class="two gap"><button class="btn" data-act="add" data-date="${sel}">追加する</button>${r ? `<button class="btn" data-act="review" data-date="${sel}">ふりかえり</button>` : `<button class="btn" data-act="zero" data-date="${sel}">使っていない</button>`}</div>
+  <div class="two gap"><button class="btn" data-act="add" data-date="${sel}">追加する</button>${r ? `<button class="btn" data-act="summary" data-date="${sel}">評点とレポート</button>` : `<button class="btn" data-act="zero" data-date="${sel}">使っていない</button>`}</div>
   ${r ? `<button class="link over gap" data-act="delday" data-date="${sel}">この日の記録を削除</button>` : ''}`;
 }
 function report() {
@@ -172,7 +172,7 @@ function more() {
   <div class="two gap"><button class="btn" data-act="import">復元する</button><button class="btn" data-act="csv">CSVを保存する</button></div>
   <h2>そのほか</h2><ul class="rows"><li><a class="row" href="#invest"><span>積立と資産のメモ</span>›</a></li><li><a class="row" href="#help"><span>使い方とプライバシー</span>›</a></li>
   ${/^https:\/\//.test(FEEDBACK_URL) ? `<li><a class="row" target="_blank" rel="noopener" href="${esc(FEEDBACK_URL)}"><span>感想を送る</span>›</a></li>` : ''}
-  <li><button class="row" data-act="usage"><span>利用状況をコピー<small>日数と件数だけ。金額は含みません</small></span>›</button></li></ul>
+  ${ai0().url ? '<li><a class="row" href="#ai"><span>AIコメントの接続</span>›</a></li>' : ''}<li><button class="row" data-act="usage"><span>利用状況をコピー<small>日数と件数だけ。金額は含みません</small></span>›</button></li></ul>
   <button class="link over gap" data-act="reset">すべての記録と設定を削除</button><p class="sub gap">Aria ${VERSION}</p>`;
 }
 function invest() {
@@ -196,10 +196,10 @@ function help() {
   return `<a href="#more">‹ 設定</a><h1 class="gap">使い方とプライバシー</h1>
   ${q('買う前に確かめる', '＋を押して金額を入れると、買ったあとの今日の残りと、明日からの1日予算が出ます。買うなら「記録する」、やめるなら「見送る」を押します。')}
   ${q('今日の金額の決まり方', '1日の予算に、これまでの余りや使いすぎを、今日を含む残りの日数で割って足し引きします。未入力の日は予算どおり使ったとみなします。月が変わると計算は最初からになります。')}
-  ${q('データの保存先', '記録はこの端末のブラウザの中だけに保存されます。Ariaが記録を外部へ送ることはなく、広告や行動分析の仕組みも入れていません。ページの配信元には、通常のアクセス記録が残ることがあります。')}
+  ${q('データの保存先', '記録はこの端末のブラウザの中だけに保存されます。通常の利用で、Ariaが記録を外部へ送ることはありません。広告や行動分析の仕組みも入れていません。例外は、本人がAIコメントの接続を設定してボタンを押したときだけです。ページの配信元には、通常のアクセス記録が残ることがあります。')}
   ${q('機種変更と故障への備え', 'ブラウザのデータを消すと記録も消えます。設定の「バックアップを保存する」で定期的に保存し、新しい端末で「復元する」を選んでください。バックアップは暗号化されません。保管場所に注意してください。')}
   ${q('ホーム画面に追加する', 'iPhoneはSafariの共有ボタンから、AndroidはChromeのメニューから「ホーム画面に追加」を選びます。iPhoneでは、追加前のSafariと記録が分かれることがあります。先にバックアップを保存してください。')}
-  ${q('ふりかえりの点数', '55点を基準に、予算との差・一言の有無・ストレス度で40〜100点になります。決まった計算式によるもので、AIの評価ではありません。')}`;
+  ${q('ふりかえりの点数', 'その日の予算が60点、今月のペースが25点、5日続けた記録が10点、ふりかえりの一言が5点で、合計100点です。気分やストレスは点に入りません。決まった計算式によるもので、AIの評価ではありません。')}`;
 }
 
 /* ---- 入力シート ---- */
@@ -267,19 +267,87 @@ function review(k) {
   dlg(`<h2>${label(k)}のふりかえり</h2><p class="sub">どれも任意です。</p><b>気分</b><div class="moods">${['つらい', '普通', 'まあまあ', '最高'].map(a => pr(a, 'mood', V.mood)).join('')}</div>
   <b>ストレス（5がいちばん強い）</b><div class="moods five">${['1', '2', '3', '4', '5'].map(a => pr(a, 'stress', V.stress)).join('')}</div>
   <label><b>今日よかったこと</b><input id="pr" maxlength="100" placeholder="例：コンビニに寄らなかった" value="${esc(r.praise || '')}"></label>
-  <button class="btn main" data-act="rvsave">保存する</button>${r.savedAt ? '<button class="btn" data-act="post">Xに投稿する文を作る</button>' : ''}<button class="btn" data-act="closedlg">閉じる</button>`);
+  <button class="btn main" data-act="rvsave">保存する</button><button class="btn" data-act="closedlg">閉じる</button>`);
 }
 function saveReview() {
   const r = records()[V.k] || blank(V.k); r.mood = V.mood; r.stress = V.stress; r.praise = $('#pr').value.trim();
   const s = pack(r); if (!change({ ['aria_' + V.k]: s }, null)) return false;
   render(); return JSON.parse(s);
 }
-function postText(r) {
-  const top = r.items.slice().sort((a, b) => b.amt - a.amt).slice(0, 3).map(i => (i.sub || plain(C.bigOf(i))) + yen(i.amt)).join('、');
-  const sk = skips().filter(s => s.dateKey === r.dateKey).reduce((a, x) => a + x.amt, 0), df = r.budget - r.net;
-  const L = [`${md(r.dateKey)} #1日予算チャレンジ`, `使ったお金 ${yen(r.net)}（予算${yen(r.budget)}）`, df >= 0 ? `予算内、${yen(df)}余り` : `${yen(-df)}超過`];
-  if (sk) L.push(`買わずに見送り ${yen(sk)}`); if (top) L.push('内訳 ' + top); if (r.praise) L.push('よかったこと ' + r.praise);
+/* ---- 1日のレポート ---- */
+let dk = null;
+const ai0 = () => { try { const a = JSON.parse(get('aria_ai')); return a && typeof a.url === 'string' && typeof a.pass === 'string' ? a : {}; } catch (e) { return {}; } };
+const hide = () => get('aria_hide_amount') === '1';
+function facts(k) {
+  const m = records(), r = m[k], D = budget(); if (!r) return null;
+  const c = {}; r.items.forEach(i => { const b = plain(C.bigOf(i)); c[b] = (c[b] || 0) + i.amt; });
+  const a = C.allowance(m, k, D), B = C.budOf(r, D);
+  return { r, B, net: C.netOf(r), a, sc: C.score(m, k, D), streak: C.streak(m, k, D), cats: Object.entries(c).sort((x, y) => y[1] - x[1]),
+    skipped: skips().filter(s => s.dateKey === k).reduce((s, x) => s + x.amt, 0),
+    recent: Object.keys(m).filter(x => x < k && m[x].ai && m[x].ai.short).sort().slice(-3).map(x => String(m[x].ai.short)) };
+}
+const aiOf = r => r.ai && typeof r.ai === 'object' && r.ai.short ? { short: String(r.ai.short).slice(0, 80), long: String(r.ai.long || '').slice(0, 300), stale: r.ai.net !== C.netOf(r) } : null;
+function postText(k) {
+  const f = facts(k), d = f.B - f.net, ai = aiOf(f.r), h = hide(), z = v => h ? '' : ' ' + yen(v);
+  const L = [`${md(k)}の家計 ${f.sc.total}点 #1日予算チャレンジ`, h ? (d >= 0 ? '1日の予算内で終了' : '1日の予算を超過') : `${yen(f.net)}／予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`];
+  if (ai) L.push(ai.short);
+  if (f.skipped) L.push(h ? '買わずに見送った買い物あり' : '買わずに見送り ' + yen(f.skipped));
+  if (f.cats.length) L.push('内訳 ' + f.cats.slice(0, 3).map(c => c[0] + z(c[1])).join('、'));
+  if (f.r.praise) L.push('よかったこと ' + f.r.praise);
   while (C.xLen(L.join('\n')) > 280) L.pop(); return L.join('\n');
+}
+function reportText(k) {
+  const f = facts(k), d = f.B - f.net, ai = aiOf(f.r);
+  return [`${label(k)}の家計レポート`, `評点 ${f.sc.total}点（${f.sc.parts.map(p => `${p[0]}${p[1]}/${p[2]}`).join('、')}）`, `使ったお金 ${yen(f.net)}、予算${yen(f.B)}（${d >= 0 ? yen(d) + '余り' : yen(-d) + '超過'}）`,
+    f.cats.length ? '内訳 ' + f.cats.map(c => c[0] + yen(c[1])).join('、') : '', f.skipped ? `見送り ${yen(f.skipped)}` : '', f.a.tomorrow === null ? `今月の残り ${yen(f.a.monthLeft)}` : `翌日からの1日予算 ${yen(f.a.tomorrow)}`, f.r.praise ? 'よかったこと ' + f.r.praise : '', ai ? 'AIコメント ' + ai.long : ''].filter(Boolean).join('\n');
+}
+function day() {
+  dk = dk || today(); const f = facts(dk);
+  if (!f) return `<a href="#home">‹ ホーム</a><h1 class="gap">${label(dk)}</h1><p class="empty">この日の記録がないため、評点を出せません。</p><button class="btn main" data-act="add" data-date="${dk}">記録を入力する</button>`;
+  const d = f.B - f.net, ai = aiOf(f.r), on = !!ai0().url, t = postText(dk);
+  return `<a href="#home">‹ ホーム</a><h1 class="gap">${label(dk)}のレポート</h1>
+  <p class="score"><b>${f.sc.total}</b>点</p>
+  <div class="parts">${f.sc.parts.map(p => `<div><span>${p[0]}</span><div class="bar"><span data-w="${p[1] / p[2] * 100}"></span></div><b>${p[1]}<small>/${p[2]}</small></b></div>`).join('')}</div>
+  <h2>${d >= 0 ? `予算より${yen(d)}少なく終えました` : `予算を${yen(-d)}超えました`}</h2>
+  <ul class="rows"><li class="row"><span>使ったお金</span><b>${yen(f.net)} / ${yen(f.B)}</b></li>${f.cats.map(c => `<li class="row"><span>${esc(c[0])}</span><b>${yen(c[1])}</b></li>`).join('')}${f.skipped ? `<li class="row"><span>買わずに見送り</span><b>${yen(f.skipped)}</b></li>` : ''}
+  <li class="row"><span>${f.a.tomorrow === null ? '今月の残り' : '翌日からの1日予算'}</span><b>${yen(f.a.tomorrow === null ? f.a.monthLeft : f.a.tomorrow)}</b></li></ul>
+  <button class="btn gap" data-act="review" data-date="${dk}">${f.r.praise ? 'ふりかえりを編集する' : '今日よかったことを書く（+5点）'}</button>
+  ${on || ai ? `<h2>AIコメント</h2>${ai ? `<p>${esc(ai.long)}</p>${ai.stale ? '<p class="sub over">記録を変更する前のコメントです。</p>' : ''}` : '<p class="sub">この日の金額・カテゴリ・評点と、直近3回のコメントを送ります。メモ・気分・ストレス・よかったことは送りません。</p>'}
+  ${on ? `<button class="btn ${ai ? '' : 'main'} gap" id="aib" data-act="aigen">${ai ? '作り直す' : 'AIコメントを作る'}</button>` : ''}<p class="sub over" id="aie" role="alert"></p>` : ''}
+  <h2>Xに投稿する文</h2><textarea id="tw" rows="7" aria-label="投稿文">${esc(t)}</textarea><p class="sub" id="twn">${count(t)}</p>
+  <label class="tick"><input type="checkbox" id="ha" ${hide() ? 'checked' : ''}>金額を載せない</label>
+  <button class="btn main gap" data-act="cptw">投稿文をコピーする</button><div class="two gap"><a class="btn" id="twx" target="_blank" rel="noopener" href="${xUrl(t)}">Xを開く</a><button class="btn" data-act="cprep">レポートをコピー</button></div>`;
+}
+const count = t => { const n = Math.ceil(C.xLen(t) / 2); return `全角換算 ${n} / 140字${n > 140 ? '（長すぎます）' : ''}`; };
+const xUrl = t => 'https://x.com/intent/post?text=' + encodeURIComponent(t);
+let busy = false;
+async function aigen() {
+  if (busy) return; const k = dk, f = facts(k), a = ai0(), b = $('#aib'); if (!f || !a.url) return;
+  busy = true; b.disabled = true; b.textContent = '作成中（10秒ほど）'; $('#aie').textContent = '';
+  const body = { date: k, score: f.sc.total, spent: f.net, budget: f.B, monthLeft: f.a.monthLeft, daysLeft: f.a.daysLeft - 1, streak: f.streak, skipped: f.skipped, cats: f.cats.slice(0, 5).map(c => ({ name: c[0], amt: c[1] })), recent: f.recent };
+  const j = await call(a, '/', body); busy = false;
+  if (j.short) {
+    const r = records()[k]; if (r) { r.ai = { short: String(j.short).slice(0, 80), long: String(j.long || '').slice(0, 300), net: f.net, at: new Date().toISOString() }; change({ ['aria_' + k]: pack(r) }, null); }
+    if (view() === 'day' && dk === k) render();
+  } else if ($('#aib')) { $('#aib').disabled = false; $('#aib').textContent = 'もう一度試す'; $('#aie').textContent = j.msg; }
+}
+const ERR = { setup: 'Cloudflare側で、APIキーか合言葉（20文字以上）が登録されていません。', pass: '合言葉が一致しません。', key: 'APIキーが無効です。Claude Consoleで確認してください。', busy: 'AIが混み合っています。少し待って試してください。', quality: '条件に合うコメントを作れませんでした。もう一度試してください。', timeout: 'AIの応答がありません。少し待って試してください。', ai: 'AIを呼び出せませんでした。APIの残高を確認してください。', origin: '公開ページ以外からは使えません。' };
+async function call(a, path, body) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 60000);
+  try {
+    const r = await fetch(a.url + path, { method: 'POST', signal: c.signal, headers: { 'content-type': 'application/json', 'x-aria-pass': a.pass }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({})); return r.ok ? j : { msg: ERR[j.error] || `AIコメントを作れませんでした（${r.status}）。` };
+  } catch (e) { return { msg: '接続できません。通信状態と、接続先のURLを確認してください。' }; } finally { clearTimeout(t); }
+}
+/* 本人専用の接続画面。#ai で直接開く。合言葉はこの端末だけに置き、バックアップにも入れない */
+function ai() {
+  const a = ai0();
+  return `<a href="#more">‹ 設定</a><h1 class="gap">AIコメントの接続</h1><p class="sub gap">管理者用の設定です。自分のCloudflareとClaude APIを使います。</p>
+  <h2>合言葉</h2><input id="ap" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="合言葉" value="${esc(a.pass || '')}" placeholder="下のボタンで作れます">
+  <div class="two gap"><button class="btn" data-act="mkpass">合言葉を作る</button><button class="btn" data-act="cppass">コピーする</button></div><p class="sub gap">同じ文字列を、Cloudflareの ARIA_PASS に登録します。</p>
+  <h2>接続先のURL</h2><input id="au" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="接続先のURL" value="${esc(a.url || '')}" placeholder="https://aria-comment.○○.workers.dev">
+  <button class="btn main gap" data-act="aisave">接続を確かめて保存する</button><p id="aie" class="over" role="alert"></p>
+  ${a.url ? '<button class="link over gap" data-act="aidel">接続を解除する</button>' : ''}`;
 }
 
 /* ---- ダイアログ・通知・ファイル ---- */
@@ -313,7 +381,7 @@ async function readFile(f) {
 }
 function restoreAll(replace) {
   const ch = {}, m = records();
-  if (replace) keys().forEach(k => { ch[k] = null; });
+  if (replace) keys().forEach(k => { if (k !== 'aria_ai') ch[k] = null; });
   const wasBroken = k => !m[k] && get('aria_' + k) !== null;
   for (const k in B.records) if (replace || !m[k] && !wasBroken(k)) ch['aria_' + k] = JSON.stringify(C.recalc(B.records[k], +(B.settings.aria_budget || budget())));
   for (const k in B.settings) if (replace || get(k) === null) ch[k] = B.settings[k];
@@ -341,9 +409,19 @@ const acts = {
   mon: d => { const x = new Date(ym[0], ym[1] + +d.n, 1); ym = [x.getFullYear(), x.getMonth()]; render(); },
   delday: d => { change({ ['aria_' + d.date]: null }, `${md(d.date)}の記録を削除しました`); render(); },
   review: d => review(d.date), rv: (d, b) => { V[d.n] = V[d.n] === d.v ? '' : d.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === V[d.n])); },
-  rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast(`保存しました。${r.score}点です`); } },
-  post: () => { const r = saveReview(); if (!r) return; const t = postText(r); V.t = t; dlg(`<h2>投稿文</h2><pre>${esc(t)}</pre><p class="sub">金額も公開されます。内容を確かめてから投稿してください。</p><a class="btn main" target="_blank" rel="noopener" href="https://x.com/intent/post?text=${encodeURIComponent(t)}">Xを開く</a><button class="btn" data-act="cp">コピーする</button><button class="btn" data-act="closedlg">閉じる</button>`); },
-  cp: () => copy(V.t), backup, csv: () => saveFile(`aria_${today()}.csv`, C.toCsv(records()), 'text/csv'), import: () => $('#file').click(),
+  rvsave: () => { const r = saveReview(); if (r) { $('#dlg').close(); toast('保存しました'); } },
+  summary: d => { dk = d.date; view() === 'day' ? render(true) : location.hash = 'day'; }, aigen,
+  cptw: () => copy($('#tw').value), cprep: () => copy(reportText(dk)),
+  mkpass: () => { const b = crypto.getRandomValues(new Uint8Array(18)); $('#ap').value = btoa(String.fromCharCode(...b)).replace(/\+/g, 'A').replace(/\//g, 'B'); }, cppass: () => $('#ap').value && copy($('#ap').value),
+  aisave: async (d, b) => {
+    let u; try { u = new URL($('#au').value.trim()); } catch (e) {} const p = $('#ap').value.trim();
+    if (!u || u.protocol !== 'https:' || !u.hostname.endsWith('.workers.dev')) return void ($('#aie').textContent = 'https:// で始まり workers.dev で終わるURLを入れてください。');
+    if (p.length < 20) return void ($('#aie').textContent = '合言葉は20文字以上にしてください。');
+    b.disabled = true; $('#aie').textContent = '確認しています'; const a = { url: u.origin, pass: p }, j = await call(a, '/test', { date: today() });
+    if (!j.ok) { b.disabled = false; return void ($('#aie').textContent = j.msg || '接続先がAriaの中継ではありません。'); }
+    if (change({ aria_ai: JSON.stringify(a) }, '接続しました。レポートでAIコメントを作れます', false)) render(); },
+  aidel: () => { change({ aria_ai: null }, '接続を解除しました'); render(); },
+  backup, csv: () => saveFile(`aria_${today()}.csv`, C.toCsv(records()), 'text/csv'), import: () => $('#file').click(),
   merge: () => restoreAll(false), replace: () => restoreAll(true),
   begin: () => { const n = C.int(raw($('#m0').value)); const D = Math.max(1, Math.floor(n / +$('#m0').dataset.days)); if (n > 0 && change({ aria_budget: String(D) }, null)) { location.hash = 'home'; persist(); render(true); } },
   usage: () => { const m = records(), k = Object.keys(m).sort(); copy(`Aria ${VERSION} 利用状況\n最初の記録 ${k[0] || 'なし'}\n記録した日数 ${k.length}\n支出の件数 ${k.reduce((s, x) => s + m[x].items.length, 0)}\n見送りの件数 ${skips().length}`); },
@@ -364,12 +442,14 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'em') E.memo = t.value;
+  else if (t.id === 'tw') { $('#twn').textContent = count(t.value); $('#twx').href = xUrl(t.value); }
   else if (t.dataset.input === 'search') { q = t.value; $('#logbody').innerHTML = logBody(); }
   else if (t.dataset.input === 'start') { const n = C.int(raw(t.value)), D = Math.floor(n / +t.dataset.days); $('#m1').textContent = n > 0 ? `1日あたり ${yen(D)}` : `今月は${t.dataset.days}日あります`; $('[data-act=begin]').disabled = D < 1; }
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'file') { if (t.files[0]) readFile(t.files[0]); t.value = ''; }
+  else if (t.id === 'ha') { change({ aria_hide_amount: t.checked ? '1' : '0' }, null); render(); }
   else if (t.id === 'ed') { if (C.parseYmd(t.value) && t.value <= today()) E.date = t.value; else t.value = E.date; paint(); }
   else if (t.dataset.set) {
     const k = t.dataset.set, s = raw(t.value), v = s === '' ? null : C.cleanSetting(k, s);

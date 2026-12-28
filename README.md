@@ -10,3 +10,7 @@
 感想フォームを出すには、`app.js` の `FEEDBACK_URL` にURLを入れます。
 
 データは `localStorage` の `aria_YYYY-MM-DD` など。v5と同じキーを使います。公開URL（ドメイン）を変えると記録は引き継がれないため、変更前にバックアップが必要です。
+
+## AIコメント（管理者専用）
+
+`worker/` はCloudflare Workersに置く中継です。APIキーと合言葉はCloudflareのシークレット（`ANTHROPIC_API_KEY`、`ARIA_PASS`）に登録し、このリポジトリには書きません。接続画面は公開ページの `#ai` で開きます。

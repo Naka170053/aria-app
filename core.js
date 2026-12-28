@@ -112,13 +112,16 @@ function forecast(map, today, D) {
   const f = Math.round(s.net + s.net / s.days * (s.len - s.days));
   return { amount: f, diff: s.plan - f, days: s.days };
 }
-function calcScore(r) {
-  let s = 55; const n = r.net, B = r.budget, st = parseInt(r.stress) || 3;
-  if (n <= 0) s += 20; else if (n <= B / 3) s += 18; else if (n <= B * 2 / 3) s += 13;
-  else if (n <= B) s += 8; else if (n <= B + 500) s -= 3; else s -= 10;
-  if (r.praise) s += r.praise.length > 3 ? 8 : 4;
-  s += st <= 1 ? 7 : st === 2 ? 4 : st === 4 ? -3 : st >= 5 ? -6 : 0;
-  return Math.min(100, Math.max(40, s));
+/* 評点(100点満点)。その日の予算60、月のペース25、記録の継続10、ふりかえり5。気分やストレスは点にしない */
+function score(map, k, D) {
+  const r = map[k], B = budOf(r, D), n = netOf(r), a = allowance(map, k, D), pace = a.carry + B - n;
+  let c = 0; for (let x = k; c < 5 && map[x]; x = addDays(x, -1)) c++;
+  const parts = [
+    ['その日の予算', Math.round(n <= 0 ? 60 : n <= B ? 60 - 20 * n / B : Math.max(0, 40 - 40 * (n - B) / B)), 60],
+    ['今月のペース', Math.round(pace >= 0 ? 25 : Math.max(0, 25 + 25 * pace / (B * 5))), 25],
+    ['記録の継続', c * 2, 10],
+    ['ふりかえり', r.praise ? 5 : 0, 5]];
+  return { total: parts.reduce((s, p) => s + p[1], 0), parts, pace };
 }
 /* 積立シミュレーション(万円)。50年で届かなければ null */
 function fireMonths(asset, monthly, target, rate) {
@@ -168,6 +171,6 @@ function toCsv(map) {
 }
 /* Xの文字数。全角は2、半角は1で、上限280 */
 const xLen = s => [...s].reduce((n, c) => { const p = c.codePointAt(0); return n + (p <= 0x10FF || (p >= 0x2000 && p <= 0x200D) || (p >= 0x2010 && p <= 0x201F) || (p >= 0x2032 && p <= 0x2037) ? 1 : 2); }, 0);
-const api = { CATEGORIES, OTHER, MAX, ymd, parseYmd, dim, addDays, int, bigOf, normalize, recalc, netOf, budOf, allowance, streak, month, forecast, calcScore, fireMonths, after, SETTINGS, isSetting, cleanSetting, cleanSkip, parseBackup, toCsv, xLen, p2 };
+const api = { CATEGORIES, OTHER, MAX, ymd, parseYmd, dim, addDays, int, bigOf, normalize, recalc, netOf, budOf, allowance, streak, month, forecast, score, fireMonths, after, SETTINGS, isSetting, cleanSetting, cleanSkip, parseBackup, toCsv, xLen, p2 };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

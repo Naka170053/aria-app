@@ -97,3 +97,9 @@ details{border-bottom:1px solid var(--line)}summary{min-height:50px;display:flex
 pre{white-space:pre-wrap;background:var(--fill);border-radius:12px;padding:12px;font:inherit;font-size:14px;margin:10px 0}
 .start{min-height:80dvh;display:grid;align-content:center;gap:14px}.start h1{font-size:30px}.start input{font-size:28px!important;font-weight:700;text-align:right;min-height:64px!important}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* 1日のレポート */
+.score{font-weight:700;color:var(--berry)}.score b{font-size:88px;line-height:1.1;letter-spacing:-.04em}
+.parts>div{display:grid;grid-template-columns:7em 1fr 3.4em;gap:10px;align-items:center;font-size:14px}.parts>div>b{text-align:right}.parts small{font-weight:400}
+textarea{width:100%;font:inherit;color:inherit;background:var(--fill);border:1px solid var(--line);border-radius:12px;padding:12px;resize:vertical}
+.tick{display:flex;align-items:center;gap:10px;min-height:44px}.tick input{width:22px!important;min-height:22px!important;accent-color:var(--berry)}

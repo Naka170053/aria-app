@@ -21,3 +21,10 @@ test('設定は許可した項目だけ', () => { const b = C.parseBackup(JSON.s
 test('CSVの数式を無害化', () => { const r = rec('2026-12-01', 100, 3000); r.items[0].memo = '=1+1"'; const c = C.toCsv(map(r)); A.ok(c.includes(`"'=1+1"""`)); });
 test('積立0でも計算できる', () => { A.equal(C.fireMonths(100, 0, 5000, .02), null); A.equal(C.fireMonths(5000, 0, 5000, .02), 0); A.equal(C.after(0, 1, 0, 1), 12); });
 test('Xの文字数', () => { A.equal(C.xLen('abc'), 3); A.equal(C.xLen('あい'), 4); });
+test('評点: 満点・超過・範囲', () => {
+  const m = map(...[1, 2, 3, 4, 5].map(i => rec('2026-12-0' + i, 0, 3000))); m['2026-12-05'].praise = 'x';
+  A.equal(C.score(m, '2026-12-05', 3000).total, 100);
+  A.equal(C.score(map(rec('2026-12-01', 3000, 3000)), '2026-12-01', 3000).total, 40 + 25 + 2);
+  A.equal(C.score(map(rec('2026-12-01', 99999, 3000)), '2026-12-01', 3000).total, 2);
+  let p = 101; for (let x = 0; x < 20000; x += 500) { const s = C.score(map(rec('2026-12-01', x, 3000)), '2026-12-01', 3000).total; A.ok(s <= p && s >= 0 && Number.isInteger(s)); p = s; }
+});
