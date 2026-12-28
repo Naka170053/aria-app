@@ -1,6 +1,6 @@
 /* 更新を優先し、通信できないときだけ保存済みの画面を出す */
-const CACHE = 'aria-v6.1.0';
-const FILES = ['./', './index.html', './style.css', './core.js', './app.js', './manifest.json', './icon-192.png'];
+const CACHE = 'aria-v6.1.1';
+const FILES = ['./', './index.html', './style.css', './core.js', './app.js', './manifest.json', './aria-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('aria-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
