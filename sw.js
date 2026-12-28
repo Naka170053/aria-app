@@ -1,5 +1,5 @@
 /* 更新を優先し、通信できないときだけ保存済みの画面を出す */
-const CACHE = 'aria-v6.4.0';
+const CACHE = 'aria-v6.5.0';
 const FILES = ['./', './index.html', './style.css', './core.js', './app.js', './manifest.json', './aria-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
